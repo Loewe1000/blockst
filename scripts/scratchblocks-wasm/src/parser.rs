@@ -999,19 +999,19 @@ impl<'a> Parser<'a> {
         while index < lines.len() {
             let mut blocks = Vec::new();
             while index < lines.len() {
-                if lines[index].shape == "hat" && !blocks.is_empty() {
+                if is_hat_shape(&lines[index].shape) && !blocks.is_empty() {
                     break;
                 }
                 let block = self.attach_bodies(&lines, &mut index)?;
                 let is_command = block.shape.contains("stack") || block.shape.contains("hat") || block.shape.contains("cap") || block.shape.contains("block");
-                let is_hat = block.shape == "hat";
+                let is_hat = is_hat_shape(&block.shape);
                 // "c-block cap" (like forever) has a rounded bottom — it terminates a script
                 let is_terminal_cap = block.shape == "cap" || block.shape == "c-block cap";
                 blocks.push(block);
                 if !is_command {
                     break;
                 }
-                if index >= lines.len() || (lines[index].shape == "hat" && !is_hat) || is_terminal_cap {
+                if index >= lines.len() || (is_hat_shape(&lines[index].shape) && !is_hat) || is_terminal_cap {
                     break;
                 }
             }
@@ -1044,7 +1044,7 @@ impl<'a> Parser<'a> {
         let mut blocks = Vec::new();
         while *index < lines.len() {
             let shape = lines[*index].shape.as_str();
-            if matches!(shape, "celse" | "cend" | "hat") {
+            if matches!(shape, "celse" | "cend" | "hat" | "define-hat") {
                 break;
             }
             blocks.push(self.attach_bodies(lines, index)?);
@@ -2018,4 +2018,11 @@ ende"#;
             .expect_err("duplicate label should fail");
         assert!(err.contains("duplicate line label"));
     }
+}
+
+/// A hat block starts a script: the event hats and the `define` hat. A
+/// definition cannot hang under another block in Scratch, so it must never be
+/// glued to the script above it.
+fn is_hat_shape(shape: &str) -> bool {
+    shape == "hat" || shape == "define-hat"
 }

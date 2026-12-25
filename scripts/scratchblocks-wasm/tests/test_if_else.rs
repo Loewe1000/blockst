@@ -460,3 +460,21 @@ fn test_custom_arg_boolean_reporter() {
         }
     }
 }
+
+/// A `define` starts a new script, like any other hat (found while running
+/// Blockst programs on slides).
+#[test]
+fn test_define_starts_a_new_script() {
+    let input = serde_json::json!({
+        "code": "when green flag clicked\nmove (10) steps\n\ndefine jump (h)\nchange y by (h)",
+        "language": "en", "inline": false
+    }).to_string();
+    let output = parse_request_json(&input).expect("parse failed");
+    let parsed: serde_json::Value = serde_json::from_str(&output).unwrap();
+    let svg = render_request_json(&input).expect("render failed");
+    assert!(svg.matches("<svg").count() == 1);
+    assert!(!svg.contains("</g>\"</defs>"), "stray quote before </defs>");
+    // two scripts: the define hat must not be a later block of the first script
+    let blocks = parsed.as_array().unwrap();
+    assert!(blocks.iter().any(|b| b["id"] == "procedures_definition"), "{output}");
+}
