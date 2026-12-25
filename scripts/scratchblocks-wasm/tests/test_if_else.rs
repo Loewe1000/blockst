@@ -478,3 +478,37 @@ fn test_define_starts_a_new_script() {
     let blocks = parsed.as_array().unwrap();
     assert!(blocks.iter().any(|b| b["id"] == "procedures_definition"), "{output}");
 }
+
+/// Every statement block of the SVG carries its number in the tree and its
+/// source line, so a program that runs the blocks can find it.
+#[test]
+fn test_blocks_carry_data_line() {
+    let input = serde_json::json!({
+        "code": "when green flag clicked\n\nmove (10) steps\nif <(x position) > (5)> then\n  say [yes]\nend",
+        "language": "en", "inline": false
+    }).to_string();
+    let svg = render_request_json(&input).expect("render failed");
+    for (line, source) in [(1, 1), (2, 3), (3, 4), (4, 5)] {
+        let attr = format!("data-line=\"{line}\" data-source-line=\"{source}\"");
+        assert!(svg.contains(&attr), "missing {attr}");
+    }
+    let tree: serde_json::Value = serde_json::from_str(&parse_request_json(&input).unwrap()).unwrap();
+    assert_eq!(tree[1]["line"], 2);
+    assert_eq!(tree[1]["source-line"], 3);
+}
+
+/// Parameters of a custom block are pink in its body (custom-arg), plain
+/// names that are no parameter stay variables.
+#[test]
+fn test_parameters_are_custom_args_in_the_body() {
+    let input = serde_json::json!({
+        "code": "define jump (h) <var [b]>\nchange y by (h)\nif <(h) > (3)> then\n  move ((h) + (1)) steps\nend\nsay (score)\nif <b> then\n  stamp\nend",
+        "language": "en", "inline": false
+    }).to_string();
+    let out = parse_request_json(&input).unwrap();
+    let tree: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let text = tree.to_string();
+    assert_eq!(text.matches("\"id\":\"argument_reporter_string_number\"").count(), 3, "{out}");
+    assert_eq!(text.matches("\"id\":\"argument_reporter_boolean\"").count(), 2, "{out}");
+    assert!(text.contains("\"id\":\"unrecognized\""), "score stays a variable: {out}");
+}

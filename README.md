@@ -32,7 +32,21 @@ e.g. [/0.3.0/](https://loewe1000.github.io/blockst/0.3.0/), and as a PDF in each
 > syntax is removed. Blockst uses only the text-to-WASM pipeline; documents
 > written for the old syntax must be migrated.
 
-### New in 0.4.4
+### New in 0.4.5
+
+- **Every statement block in the SVG carries its line.** Each block's group
+  has `data-line` (the block's number in the tree, the `line` of
+  `scratch-parse`) and `data-source-line` (the line of the source text it was
+  written on, counted from 1). The parse tree has the same two numbers as
+  `line` and `source-line`. A program that runs the blocks can find a block
+  in the SVG by these, without guessing from the shape of the groups.
+  `blockly()` and `makecode()` output carries them as well.
+- **Parameters of a custom block are pink in its body**, as in Scratch: in a
+  script that starts with a `define`, `(name)` and `<var [name]>` that match
+  a parameter of the definition are drawn as argument reporters instead of
+  orange variables.
+
+### In 0.4.4
 
 - **A `define` starts its own script.** A definition is a hat block, so it no
   longer hangs under the blocks written above it, with or without a blank
@@ -133,7 +147,7 @@ e.g. [/0.3.0/](https://loewe1000.github.io/blockst/0.3.0/), and as a PDF in each
 ## Install and Import
 
 ```typst
-#import "@preview/blockst:0.4.4": scratch, blockly, makecode, nepo, blockst, set-blockst
+#import "@preview/blockst:0.4.5": scratch, blockly, makecode, nepo, blockst, set-blockst
 ```
 
 `raw-scratch`, `raw-blockly`, `raw-makecode` and `raw-nepo` add the code
@@ -690,7 +704,7 @@ category names (`motion`, `looks`, …).
 
 Block texts and colours are generated from the published sources — Blockly
 (Apache-2.0) and France-IOI's bebras-modules (MIT) — by
-[scripts/blockly-data](https://github.com/Loewe1000/blockst/tree/0.4.4/scripts/blockly-data), which also reports
+[scripts/blockly-data](https://github.com/Loewe1000/blockst/tree/0.4.5/scripts/blockly-data), which also reports
 the gaps in the upstream translations.
 
 ## MakeCode
@@ -727,7 +741,7 @@ ende
 
 The block texts are the editors' own — read off makecode.microbit.org and
 makecode.calliope.cc in German and English by
-[scripts/makecode-data](https://github.com/Loewe1000/blockst/tree/0.4.4/scripts/makecode-data), and for the
+[scripts/makecode-data](https://github.com/Loewe1000/blockst/tree/0.4.5/scripts/makecode-data), and for the
 other 34 editor languages taken from the translation service the editors
 load at run time (cdn.makecode.com, approved strings only). `language:` is
 any language the editors offer: `"de"` (the default), `"en"`, `"fr"`,

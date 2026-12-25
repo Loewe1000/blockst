@@ -1,4 +1,4 @@
-#import "@preview/blockst:0.4.4": raw-scratch
+#import "@preview/blockst:0.4.5": raw-scratch
 
 #set page(width: auto, height: auto, margin: 3mm, fill: none)
 

@@ -161,6 +161,8 @@ pub(crate) struct ParsedBlock {
     else_body: Vec<ParsedBlock>,
     has_else: bool,
     line_number: Option<u32>,
+    /// Line of the source text this block was written on (1-based).
+    source_line: Option<u32>,
     line_label: Option<String>,
 }
 
@@ -177,6 +179,11 @@ pub struct PublicNode {
     pub else_body: Vec<PublicNode>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub line: Option<u32>,
+    /// Line of the source text the block was written on, 1-based. Differs
+    /// from `line`, which counts blocks (blank lines, comments and `end`
+    /// do not advance it).
+    #[serde(skip_serializing_if = "Option::is_none", rename = "source-line")]
+    pub source_line: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
 }
@@ -561,6 +568,7 @@ pub(crate) fn parse_internal(code: &str, language: &str, inline: bool) -> Result
     let mut line = 1u32;
     for script in &mut scripts {
         assign_line_numbers(script, &mut line);
+        color_parameters(script);
     }
     validate_unique_labels(&scripts)?;
     Ok(scripts)
@@ -678,6 +686,7 @@ fn to_public_node(block: ParsedBlock) -> PublicNode {
         body: block.body.into_iter().map(to_public_node).collect(),
         else_body: block.else_body.into_iter().map(to_public_node).collect(),
         line: block.line_number,
+        source_line: block.source_line,
         label: block.line_label,
     }
 }
@@ -749,6 +758,7 @@ fn to_render_block_in(block: ParsedBlock, in_loop: bool) -> BlockSpec {
                         else_body: Vec::new(),
                         has_else: false,
                         line_number: None,
+                        source_line: None,
                         line_label: None,
                     };
                     segments.push(SegmentSpec::Block { block: Box::new(to_render_block(custom_block)) });
@@ -788,6 +798,7 @@ fn to_render_block_in(block: ParsedBlock, in_loop: bool) -> BlockSpec {
         shape: normalize_shape(&block.shape).to_string(),
         category: normalize_category(&block.category).to_string(),
         line_number: block.line_number,
+        source_line: block.source_line,
         mouth: data().block_def(&block.language, &block.id).and_then(|def| def.mouth.clone()),
         slots: data().block_def(&block.language, &block.id).map(|def| def.slots.clone()).unwrap_or_default(),
         inline: data().block_def(&block.language, &block.id).and_then(|def| def.inline),
@@ -986,7 +997,9 @@ impl<'a> Parser<'a> {
                 self.next();
                 continue;
             }
-            if let Some(line) = self.parse_line()? {
+            let source_line = 1 + self.chars[..self.index].iter().filter(|c| **c == '\n').count() as u32;
+            if let Some(mut line) = self.parse_line()? {
+                line.block.source_line = Some(source_line);
                 lines.push(line);
             }
             if self.peek() == Some('\n') {
@@ -1108,6 +1121,7 @@ impl<'a> Parser<'a> {
                             else_body: Vec::new(),
                             has_else: false,
                             line_number: None,
+                            source_line: None,
                             line_label,
                         },
                     }));
@@ -1126,6 +1140,7 @@ impl<'a> Parser<'a> {
                             else_body: Vec::new(),
                             has_else: false,
                             line_number: None,
+                            source_line: None,
                             line_label,
                         },
                     }));
@@ -1165,6 +1180,7 @@ impl<'a> Parser<'a> {
             else_body: Vec::new(),
             has_else: false,
             line_number: None,
+            source_line: None,
             line_label: None,
         })
     }
@@ -1193,6 +1209,7 @@ impl<'a> Parser<'a> {
                 else_body: Vec::new(),
                 has_else: false,
                 line_number: None,
+                source_line: None,
                 line_label: None,
             });
         }
@@ -1208,6 +1225,7 @@ impl<'a> Parser<'a> {
             else_body: Vec::new(),
             has_else: false,
             line_number: None,
+            source_line: None,
             line_label: None,
         })
     }
@@ -1359,6 +1377,7 @@ impl<'a> Parser<'a> {
                         else_body: Vec::new(),
                         has_else: false,
                         line_number: None,
+                        source_line: None,
                         line_label: None,
                     };
                     return Ok(Child::Input(InputNode {
@@ -1402,6 +1421,7 @@ impl<'a> Parser<'a> {
                         else_body: Vec::new(),
                         has_else: false,
                         line_number: None,
+                        source_line: None,
                         line_label: None,
                     };
                     return Ok(Child::Input(InputNode {
@@ -1437,6 +1457,7 @@ impl<'a> Parser<'a> {
                 else_body: Vec::new(),
                 has_else: false,
                 line_number: None,
+                source_line: None,
                 line_label: None,
             });
         }
@@ -1451,6 +1472,7 @@ impl<'a> Parser<'a> {
             else_body: Vec::new(),
             has_else: false,
             line_number: None,
+            source_line: None,
             line_label: None,
         })
     }
@@ -2025,4 +2047,68 @@ ende"#;
 /// glued to the script above it.
 fn is_hat_shape(shape: &str) -> bool {
     shape == "hat" || shape == "define-hat"
+}
+
+
+/// The name an `unrecognized` reporter / boolean or an argument reporter
+/// carries: its one label.
+fn argument_name(block: &ParsedBlock) -> Option<&str> {
+    if block.id != "unrecognized" && !block.id.starts_with("argument_reporter") {
+        return None;
+    }
+    match block.children.as_slice() {
+        [Child::Label(name)] => Some(name.as_str()),
+        _ => None,
+    }
+}
+
+/// Parameters of a custom block are pink in Scratch wherever they are used.
+/// In a script that starts with a `define`, a bare `(name)` / `<name>` that
+/// matches one of the definition's parameters becomes a custom-arg
+/// reporter / boolean, like the one in the define hat itself.
+fn color_parameters(script: &mut [ParsedBlock]) {
+    let Some(first) = script.first() else { return };
+    if first.id != "procedures_definition" {
+        return;
+    }
+    let mut params: Vec<String> = Vec::new();
+    for child in &first.children {
+        if let Child::Input(input) = child {
+            if let Some(nested) = &input.nested {
+                if let Some(name) = argument_name(nested) {
+                    params.push(name.to_string());
+                }
+            }
+        }
+    }
+    if params.is_empty() {
+        return;
+    }
+    for block in script.iter_mut().skip(1) {
+        color_parameters_in(block, &params);
+    }
+}
+
+fn color_parameters_in(block: &mut ParsedBlock, params: &[String]) {
+    for child in &mut block.children {
+        if let Child::Input(input) = child {
+            if let Some(nested) = input.nested.as_mut() {
+                let is_arg = nested.id == "unrecognized"
+                    && argument_name(nested).map_or(false, |n| params.iter().any(|p| p == n));
+                if is_arg {
+                    nested.id = if nested.shape == "boolean" {
+                        "argument_reporter_boolean".to_string()
+                    } else {
+                        "argument_reporter_string_number".to_string()
+                    };
+                    nested.category = "custom-arg".to_string();
+                } else {
+                    color_parameters_in(nested, params);
+                }
+            }
+        }
+    }
+    for inner in block.body.iter_mut().chain(block.else_body.iter_mut()) {
+        color_parameters_in(inner, params);
+    }
 }

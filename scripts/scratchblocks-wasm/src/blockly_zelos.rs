@@ -650,7 +650,7 @@ pub fn render_stack(blocks: &[BlockSpec], theme: &str) -> (String, f32, f32) {
     let count = blocks.len();
     for (index, block) in blocks.iter().enumerate() {
         let (block_svg, w, body_h) = render_block(block, theme, index == 0, index + 1 == count);
-        svg.push_str(&format!("<g transform=\"translate(0 {y})\">{block_svg}</g>"));
+        svg.push_str(&format!("<g transform=\"translate(0 {y})\"{}>{block_svg}</g>", crate::render::line_attrs(block)));
         width = width.max(w);
         y += body_h;
     }

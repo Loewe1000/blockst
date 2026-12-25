@@ -209,10 +209,24 @@ fn render_script(script: &ScriptSpec, theme: &str, inside: bool) -> (String, f32
         } else {
             margin
         };
-        svg.push_str(&format!("<g transform=\"translate({} {})\">{}</g>", x, y, block_svg));
+        svg.push_str(&format!("<g transform=\"translate({} {})\"{}>{}</g>", x, y, line_attrs(block), block_svg));
         y += block_h;
     }
     (svg, width, height)
+}
+
+/// `data-line` / `data-source-line` for a statement block: its number in
+/// the tree (`line` of scratch-parse) and the line of the source text. A
+/// program that runs the blocks finds a block in the SVG by these.
+pub(crate) fn line_attrs(block: &BlockSpec) -> String {
+    let mut attrs = String::new();
+    if let Some(line) = block.line_number {
+        attrs.push_str(&format!(" data-line=\"{line}\""));
+    }
+    if let Some(line) = block.source_line {
+        attrs.push_str(&format!(" data-source-line=\"{line}\""));
+    }
+    attrs
 }
 
 fn render_block(block: &BlockSpec, theme: &str) -> (String, f32, f32) {
@@ -301,6 +315,7 @@ fn render_define_hat(block: &BlockSpec, theme: &str) -> (String, f32, f32) {
             shape: "stack".to_string(),
             category: "custom-arg".to_string(),
             line_number: None,
+            source_line: None,
             segments: remaining.clone(),
             body: vec![],
             else_body: vec![],
@@ -348,6 +363,7 @@ fn render_define_hat(block: &BlockSpec, theme: &str) -> (String, f32, f32) {
             shape: "stack".to_string(),
             category: "custom-arg".to_string(),
             line_number: None,
+            source_line: None,
             segments: remaining,
             body: vec![],
             else_body: vec![],
@@ -993,6 +1009,7 @@ mod tests {
             shape: "c-block".to_string(),
             category: "control".to_string(),
             line_number: None,
+            source_line: None,
             segments: vec![
                 SegmentSpec::Text { value: "falls".to_string() },
                 SegmentSpec::Input { input: "boolean".to_string(), value: "".to_string(), color: "".to_string(), nested: None },
@@ -1003,6 +1020,7 @@ mod tests {
                     shape: "stack".to_string(),
                     category: "looks".to_string(),
                     line_number: None,
+                    source_line: None,
                     segments: vec![SegmentSpec::Text { value: "sagen".to_string() }, SegmentSpec::Input { input: "string".to_string(), value: "Hallo".to_string(), color: "".to_string(), nested: None }],
                     body: vec![],
                     else_body: vec![],
@@ -1018,6 +1036,7 @@ mod tests {
                     shape: "stack".to_string(),
                     category: "looks".to_string(),
                     line_number: None,
+                    source_line: None,
                     segments: vec![SegmentSpec::Text { value: "sagen".to_string() }, SegmentSpec::Input { input: "string".to_string(), value: "Tschüss".to_string(), color: "".to_string(), nested: None }],
                     body: vec![],
                     else_body: vec![],
@@ -1063,6 +1082,7 @@ mod tests {
                     shape: "stack".to_string(),
                     category: "motion".to_string(),
                     line_number: Some(1),
+                    source_line: None,
                     segments: vec![
                         SegmentSpec::Text { value: "move".to_string() },
                         SegmentSpec::Input {
@@ -1109,6 +1129,7 @@ mod tests {
                         shape: "hat".to_string(),
                         category: "events".to_string(),
                         line_number: Some(1),
+                        source_line: None,
                         segments: vec![SegmentSpec::Text { value: "when".to_string() }],
                         body: vec![],
                         else_body: vec![],
@@ -1122,6 +1143,7 @@ mod tests {
                         shape: "stack".to_string(),
                         category: "motion".to_string(),
                         line_number: Some(2),
+                        source_line: None,
                         segments: vec![
                             SegmentSpec::Text { value: "move".to_string() },
                             SegmentSpec::Input {

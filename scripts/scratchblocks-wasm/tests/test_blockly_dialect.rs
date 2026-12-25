@@ -434,7 +434,7 @@ fn modern_stacks_sit_28_apart_and_an_empty_socket_row_is_26() {
     assert!(d.contains(" V 35 H "), "5 + 26 + 4: {d}");
     assert!(d.contains(" v 44 a 8 8 0 0,0 8,8 H "), "60 - 16: {d}");
     let svg = render(code, "blockly");
-    assert!(svg.contains("<g transform=\"translate(0 28)\">"), "{svg}");
+    assert!(svg.contains("<g transform=\"translate(0 28)\""), "{svg}");
     assert!(svg.contains(" v 6 h 14.5 v -26 z"), "empty socket: {d}");
 }
 

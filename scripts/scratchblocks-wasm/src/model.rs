@@ -65,6 +65,8 @@ pub struct BlockSpec {
     #[serde(default)]
     pub line_number: Option<u32>,
     #[serde(default)]
+    pub source_line: Option<u32>,
+    #[serde(default)]
     pub segments: Vec<SegmentSpec>,
     #[serde(default)]
     pub body: Vec<BlockSpec>,

@@ -368,6 +368,7 @@ pub fn block_size(block: &BlockSpec) -> (f32, f32) {
                     shape: "stack".to_string(),
                     category: "custom-arg".to_string(),
                     line_number: None,
+                    source_line: None,
                     segments: remaining_segments,
                     body: vec![],
                     else_body: vec![],
