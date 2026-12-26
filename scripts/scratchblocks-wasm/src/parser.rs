@@ -931,6 +931,17 @@ struct Parser<'a> {
     index: usize,
     languages: Vec<&'a LanguageRuntime>,
 }
+/// "[floor v] of (…)" and "[x position v] of [Sprite v]" read the same in most
+/// languages. The sprite always comes from a menu, the number never does.
+fn prefer_of_block_candidate<'a>(ids: &'a [String], children: &[Child]) -> Option<&'a str> {
+    let math = ids.iter().find(|id| *id == "OPERATORS_MATHOP")?;
+    let sensing = ids.iter().find(|id| *id == "SENSING_OF")?;
+    let all_menus = children.iter().all(|child| match child {
+        Child::Input(input) => matches!(input.shape.as_str(), "dropdown" | "number-dropdown"),
+        _ => true,
+    });
+    Some(if all_menus { sensing } else { math }.as_str())
+}
 
 impl<'a> Parser<'a> {
     fn match_block_candidate(&self, children: &[Child], forced_category: Option<&str>) -> Option<(String, usize)> {
@@ -984,6 +995,10 @@ impl<'a> Parser<'a> {
             }
 
             if let Some(preferred_id) = prefer_effect_block_candidate(&candidate_ids, children) {
+                return Some((preferred_id.to_string(), lang_idx));
+            }
+
+            if let Some(preferred_id) = prefer_of_block_candidate(&candidate_ids, children) {
                 return Some((preferred_id.to_string(), lang_idx));
             }
 
@@ -1986,6 +2001,23 @@ ende"#;
         let block = &result[0][0];
         assert_eq!(block.id, "LOOKS_CHANGEEFFECTBY");
         assert_eq!(block.category, "looks");
+    }
+
+    #[test]
+    fn test_math_function_of_a_nested_reporter_is_an_operator() {
+        for (code, language) in [
+            ("[floor v] of (2.4)", "en"),
+            ("[floor v] of ((5) / (2))", "en"),
+            ("[floor v] of (score)", "en"),
+            ("[abrunden v] von ((5) / (2))", "de"),
+        ] {
+            let result = parse_internal(&format!("({code})"), language, false).expect("parse failed");
+            assert_eq!(result[0][0].id, "OPERATORS_MATHOP", "{code}");
+        }
+        for (code, language) in [("[x position v] of [Cat v]", "en"), ("[x position v] of (Cat v)", "en"), ("[x-Position v] von [Katze v]", "de")] {
+            let result = parse_internal(&format!("({code})"), language, false).expect("parse failed");
+            assert_eq!(result[0][0].id, "SENSING_OF", "{code}");
+        }
     }
 
     #[test]
