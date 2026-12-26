@@ -167,13 +167,9 @@ fn as_number_token(value: &str) -> String {
   }
 }
 
+/// Typed text, to the letter: "Points: " keeps the space at its end.
 fn as_text_token(value: &str) -> String {
-  let normalized = sanitize_square_brackets(value).trim().to_string();
-  if normalized.starts_with('[') && normalized.ends_with(']') {
-    normalized
-  } else {
-    format!("[{normalized}]")
-  }
+  format!("[{}]", sanitize_square_brackets(value))
 }
 
 /// A menu that may hold a round block instead of a choice.
@@ -2020,6 +2016,12 @@ mod tests {
   fn an_input_may_contain_a_placeholder() {
     let filled = crate::locales::fill_template("say %1 for %2 seconds", &["[50%2]".into(), "(3)".into()]);
     assert_eq!(filled, "say [50%2] for (3) seconds");
+  }
+
+  #[test]
+  fn typed_text_keeps_its_spaces() {
+    assert_eq!(super::as_text_token("Points: "), "[Points: ]");
+    assert_eq!(super::as_text_token("a [b]"), "[a (b)]");
   }
 
   #[test]
