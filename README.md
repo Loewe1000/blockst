@@ -846,7 +846,7 @@ Roberta's own drawings.
 parameters are indented under it, then the body, and `gib zurück` ends a
 function with a result. A call has its values in brackets:
 
-```typst
+```typst no-run
 #nepo("Funktion quadrat
   Variable seite : Zahl
   wenn seite > 100 gib zurück 0
