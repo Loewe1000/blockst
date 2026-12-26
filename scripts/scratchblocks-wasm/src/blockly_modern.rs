@@ -16,7 +16,7 @@
 //! Every number here was read out of Blockly 12.3.1's RenderInfo with the
 //! thrasos renderer (`tests/fixtures/blockly-modern-reference.json`).
 
-use crate::blockly::{field_advance, icon_svg, label, notch, plan, unwrapped, Item, Mouth, Plan, Row, DROPDOWN_ARROW, ICON_W};
+use crate::blockly::{all_rows, field_advance, icon_svg, label, notch, plan, unwrapped, Item, Mouth, Plan, Row, DROPDOWN_ARROW, ICON_W};
 use crate::geometry::geometry;
 use crate::measure::text_width;
 use crate::model::BlockSpec;
@@ -120,6 +120,7 @@ struct RowLayout {
 }
 
 struct MouthLayout {
+    head: Vec<RowLayout>,
     y: f32,
     h: f32,
 }
@@ -189,11 +190,19 @@ fn layout(block: &BlockSpec, p: &Plan) -> Layout {
         row.y = y;
         y += row.h;
     }
-    let mut mouths = Vec::with_capacity(p.mouths.len());
+    let mut mouths: Vec<MouthLayout> = Vec::with_capacity(p.mouths.len());
     for (index, mouth) in p.mouths.iter().enumerate() {
-        y += if index == 0 { if rows.is_empty() { 0.0 } else { 4.0 } } else { 10.0 };
+        let mut head: Vec<RowLayout> = mouth.head.iter().map(measure_row).collect();
+        for row in head.iter_mut() {
+            // Blockly's medium padding between a mouth and a value row
+            y += 5.0;
+            row.y = y;
+            y += row.h;
+            w = w.max(row.w);
+        }
+        y += if index == 0 && rows.is_empty() { 0.0 } else if index == 0 || !head.is_empty() { 4.0 } else { 10.0 };
         let h = if mouth.body.is_empty() { EMPTY_MOUTH_H } else { stack_size(&mouth.body).1 };
-        mouths.push(MouthLayout { y, h });
+        mouths.push(MouthLayout { head, y, h });
         y += h;
     }
     y += if p.mouths.is_empty() { BOTTOM_ROW } else { BOTTOM_ROW_AFTER_MOUTH };
@@ -232,7 +241,7 @@ pub fn extent(block: &BlockSpec) -> (f32, f32) {
     let p = plan(block);
     let l = layout(block, &p);
     let mut width = l.w;
-    for row in &p.rows {
+    for row in all_rows(&p) {
         if let Some(Some(child)) = &row.external {
             width = width.max(l.w + extent(child).0);
         }
@@ -289,7 +298,7 @@ pub fn render_block(block: &BlockSpec, theme: &str, first: bool, last: bool) -> 
     }
     d.push_str(&format!(" H {w}"));
     let mut cutouts = String::new();
-    for (row, row_l) in p.rows.iter().zip(&l.rows) {
+    let edge_of_row = |row: &Row, row_l: &RowLayout, d: &mut String, cutouts: &mut String| {
         if row.external.is_some() {
             d.push_str(&format!(" V {} {TAB_DOWN} v {}", row_l.y, row_l.h - TAB_H));
         }
@@ -303,8 +312,14 @@ pub fn render_block(block: &BlockSpec, theme: &str, first: bool, last: bool) -> 
                 cutouts.push_str(&format!(" M {},{top} v 5 {TAB_DOWN} v {} h {} v -{eh} z", placed.x + TAB_W, eh - 20.0, ew - TAB_W));
             }
         }
+    };
+    for (row, row_l) in p.rows.iter().zip(&l.rows) {
+        edge_of_row(row, row_l, &mut d, &mut cutouts);
     }
-    for m in &l.mouths {
+    for (mouth, m) in p.mouths.iter().zip(&l.mouths) {
+        for (row, row_l) in mouth.head.iter().zip(&m.head) {
+            edge_of_row(row, row_l, &mut d, &mut cutouts);
+        }
         d.push_str(&format!(
             " V {} H {} {} h -7 a {r} {r} 0 0,0 -{r},{r} v {} a {r} {r} 0 0,0 {r},{r} H {w}",
             m.y,
@@ -329,7 +344,7 @@ pub fn render_block(block: &BlockSpec, theme: &str, first: bool, last: bool) -> 
 
     // --- content ---------------------------------------------------------
     let mut content = String::new();
-    for (row, row_l) in p.rows.iter().zip(&l.rows) {
+    for (row, row_l) in all_rows(&p).zip(l.rows.iter().chain(l.mouths.iter().flat_map(|m| m.head.iter()))) {
         for (item, placed) in row.items.iter().zip(&row_l.items) {
             let centre = if row_l.tall && placed.h + TALL_INPUT_FIELD_OFFSET_Y <= row_l.h {
                 row_l.y + placed.h / 2.0 + TALL_INPUT_FIELD_OFFSET_Y

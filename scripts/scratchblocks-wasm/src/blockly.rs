@@ -64,6 +64,8 @@ pub(crate) struct Row {
 }
 
 pub(crate) struct Mouth {
+    /// The rows above this mouth: the condition of an `else if`.
+    pub(crate) head: Vec<Row>,
     pub(crate) label: Option<String>,
     pub(crate) body: Vec<BlockSpec>,
 }
@@ -109,6 +111,7 @@ fn shadow(value: &str, kind: &str) -> BlockSpec {
         source_line: None,
         segments: vec![SegmentSpec::Input { input: kind.to_string(), value: value.to_string(), color: String::new(), nested: None }],
         body: vec![],
+        else_ifs: Vec::new(),
         else_body: vec![],
         else_segments: vec![],
         mouth: None,
@@ -260,7 +263,10 @@ pub(crate) fn plan(block: &BlockSpec) -> Plan {
     let mut mouths = Vec::new();
     let has_mouth = block.shape.starts_with("c-block") || block.shape == "define-hat";
     if has_mouth {
-        mouths.push(Mouth { label: block.mouth.clone(), body: block.body.clone() });
+        mouths.push(Mouth { head: Vec::new(), label: block.mouth.clone(), body: block.body.clone() });
+        for arm in &block.else_ifs {
+            mouths.push(Mouth { head: plan(arm).rows, label: arm.mouth.clone(), body: arm.body.clone() });
+        }
         let has_else = !block.else_body.is_empty() || !block.else_segments.is_empty();
         if has_else {
             let label = block
@@ -270,7 +276,7 @@ pub(crate) fn plan(block: &BlockSpec) -> Plan {
                     SegmentSpec::Text { value } => Some(value.clone()),
                     _ => None,
                 });
-            mouths.push(Mouth { label, body: block.else_body.clone() });
+            mouths.push(Mouth { head: Vec::new(), label, body: block.else_body.clone() });
         }
     }
 
@@ -317,9 +323,13 @@ pub fn size(block: &BlockSpec) -> (f32, f32) {
     if !p.mouths.is_empty() {
         width = width.max(statement_edge(&p.mouths) + g.notch_end);
     }
-    for mouth in &p.mouths {
-        height += mouth_height(mouth);
-        height += ARM_H;
+    for (index, mouth) in p.mouths.iter().enumerate() {
+        for row in &mouth.head {
+            let (w, h) = row_size(row, &g, false, true, false);
+            width = width.max(w);
+            height += h;
+        }
+        height += mouth_height(mouth) + arm_height(&p.mouths, index);
     }
     (width, height)
 }
@@ -338,6 +348,20 @@ fn statement_edge(mouths: &[Mouth]) -> f32 {
 
 fn stack_height(blocks: &[BlockSpec]) -> f32 {
     blocks.iter().map(|b| body_height(b) + 1.0).sum()
+}
+
+/// The divider under a mouth. Blockly adds one under the last mouth and between
+/// two mouths; a value row that follows closes the mouth by itself.
+fn arm_height(mouths: &[Mouth], index: usize) -> f32 {
+    match mouths.get(index + 1) {
+        Some(next) if !next.head.is_empty() => 0.0,
+        _ => ARM_H,
+    }
+}
+
+/// Every row of a block from top to bottom, those above later mouths included.
+pub(crate) fn all_rows(p: &Plan) -> impl Iterator<Item = &Row> {
+    p.rows.iter().chain(p.mouths.iter().flat_map(|m| m.head.iter()))
 }
 
 fn mouth_height(mouth: &Mouth) -> f32 {
@@ -444,7 +468,7 @@ pub fn extent(block: &BlockSpec) -> (f32, f32) {
     let p = plan(block);
     let (own_w, own_h) = size(block);
     let mut width = own_w;
-    for row in &p.rows {
+    for row in all_rows(&p) {
         if let Some(Some(child)) = &row.external {
             width = width.max(own_w + 1.0 + extent(child).0 + TAB_W);
         }
@@ -613,7 +637,19 @@ pub fn render_block(block: &BlockSpec, theme: &str, first: bool, last: bool) -> 
     // runs back out to the block's full width.
     let edge = statement_edge(&p.mouths);
     let mut mouth_tops: Vec<(f32, f32)> = Vec::new(); // (top, height)
-    for mouth in &p.mouths {
+    for (index, mouth) in p.mouths.iter().enumerate() {
+        for row in &mouth.head {
+            let (_, h) = row_size(row, &g, false, true, false);
+            row_tops.push(y);
+            row_heights.push(h);
+            if row.external.is_some() {
+                runs.push((format!(" v {} {}", FIELD_Y, TAB_DOWN), h - FIELD_Y - 15.0));
+            } else {
+                runs.push((String::new(), h));
+            }
+            y += h;
+        }
+        let arm = arm_height(&p.mouths, index);
         let mh = mouth_height(mouth);
         mouth_tops.push((y, mh));
         runs.push((
@@ -623,9 +659,9 @@ pub fn render_block(block: &BlockSpec, theme: &str, first: bool, last: bool) -> 
                 notch(&g, -1.0),
                 mh - 2.0 * r,
             ),
-            ARM_H,
+            arm,
         ));
-        y += mh + ARM_H;
+        y += mh + arm;
     }
     if rounded_right {
         if let Some(first_run) = runs.first_mut() {
@@ -668,7 +704,7 @@ pub fn render_block(block: &BlockSpec, theme: &str, first: bool, last: bool) -> 
 
     // --- items ----------------------------------------------------------
     let mut content = String::new();
-    for (index, row) in p.rows.iter().enumerate() {
+    for (index, row) in all_rows(&p).enumerate() {
         let top = row_tops[index];
         let h = row_heights[index];
         let mut cursor: f32 = 0.0;
@@ -785,7 +821,7 @@ pub fn render_block(block: &BlockSpec, theme: &str, first: bool, last: bool) -> 
         }
         hl.push_str(&format!(" H {}", own_w - 0.5));
         // a glint at the foot of every external tab
-        for (index, row) in p.rows.iter().enumerate() {
+        for (index, row) in all_rows(&p).enumerate() {
             if row.external.is_some() {
                 hl.push_str(&format!(" M {},{} l {},-2.1", own_w - 5.0, row_tops[index] + FIELD_Y + 15.0 - 0.7, TAB_W * 0.46));
             }

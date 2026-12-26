@@ -14,7 +14,7 @@
 //! booleans — checked against the live editors on makecode.microbit.org and
 //! makecode.calliope.cc (`tests/fixtures/makecode-reference.json`).
 
-use crate::blockly::{field_advance, plan, unwrapped, Item, Plan};
+use crate::blockly::{field_advance, plan, unwrapped, Item, Plan, Row};
 use crate::measure::text_width;
 use crate::model::{BlockSpec, SegmentSpec};
 use crate::palette::{colors_for, CategoryColors};
@@ -213,6 +213,8 @@ enum Source {
     Mouth(usize),
     /// The label row above a second or later mouth ("ansonsten").
     MouthLabel(usize),
+    /// A row above a later mouth: the condition of an `else if`.
+    MouthHead(usize, usize),
     /// The trailing "+" row of an if block.
     AddRow,
 }
@@ -279,6 +281,16 @@ fn elem_for_item(item: &Item, shadow_block: bool, string_literal: bool) -> Elem 
     }
 }
 
+/// zelos has no puzzle tab: a value that ends a row of a block that is not
+/// inputsInline is still drawn as an inline socket, at the row's end.
+fn row_items(row: &Row) -> Vec<Item> {
+    let mut items = row.items.clone();
+    if let Some(external) = &row.external {
+        items.push(Item::Socket(external.clone(), row.external_boolean));
+    }
+    items
+}
+
 fn layout(block: &BlockSpec, p: &Plan) -> Layout {
     let is_output = p.is_value;
     let shadow_block = is_output && (is_literal(block) || is_boolean_literal(block));
@@ -336,17 +348,14 @@ fn layout(block: &BlockSpec, p: &Plan) -> Layout {
         // The "-" button sits on the else row, the "+" on a row of its own.
         let button = false;
         let _ = (if_buttons, index);
-        // zelos has no puzzle tab: a value that ends a row of a block that is
-        // not inputsInline is still drawn as an inline socket, at the row's end.
-        let mut items: Vec<Item> = row.items.clone();
-        if let Some(external) = &row.external {
-            items.push(Item::Socket(external.clone(), row.external_boolean));
-        }
-        push_input_row(&items, Source::Row(index), button, &mut rows);
+        push_input_row(&row_items(row), Source::Row(index), button, &mut rows);
     }
     for (index, mouth) in p.mouths.iter().enumerate() {
         let label = mouth.label.as_deref().filter(|l| !l.is_empty());
-        if index > 0 {
+        for (row_index, row) in mouth.head.iter().enumerate() {
+            push_input_row(&row_items(row), Source::MouthHead(index, row_index), if_buttons, &mut rows);
+        }
+        if index > 0 && mouth.head.is_empty() {
             if let Some(text) = label {
                 push_input_row(&[Item::Label(text.to_string())], Source::MouthLabel(index), if_buttons, &mut rows);
             }
@@ -354,7 +363,7 @@ fn layout(block: &BlockSpec, p: &Plan) -> Layout {
         // The statement row: a label beside the mouth for the first one.
         let mut elems: Vec<Elem> = Vec::new();
         let mut x;
-        if index == 0 {
+        if index == 0 || !mouth.head.is_empty() {
             if let Some(text) = label {
                 x = MEDIUM;
                 elems.push(Elem { kind: ElemKind::Label, x, w: text_width(text), h: FIELD_TEXT_H, item: None, shape: Shape::Round, tall_child: false, text_input: false });
@@ -550,7 +559,7 @@ fn layout(block: &BlockSpec, p: &Plan) -> Layout {
         }
         // the "-" of an else row is a right-aligned dummy input: its spacer
         // takes up the slack
-        if matches!(r.source, Source::MouthLabel(_)) {
+        if matches!(r.source, Source::MouthLabel(_) | Source::MouthHead(..)) {
             if let Some(last) = r.elems.last_mut() {
                 if last.kind == ElemKind::Button {
                     last.x = width - MEDIUM - BUTTON;
@@ -805,13 +814,8 @@ fn render_block_in(block: &BlockSpec, theme: &str, _first: bool, _last: bool, pa
     let stroke_colour = stroke.clone();
     for row in &l.rows {
         let items: Vec<Item> = match row.source {
-            Source::Row(i) => {
-                let mut items = p.rows[i].items.clone();
-                if let Some(external) = &p.rows[i].external {
-                    items.push(Item::Socket(external.clone(), p.rows[i].external_boolean));
-                }
-                items
-            }
+            Source::Row(i) => row_items(&p.rows[i]),
+            Source::MouthHead(m, i) => row_items(&p.mouths[m].head[i]),
             _ => Vec::new(),
         };
         for e in &row.elems {
@@ -819,7 +823,7 @@ fn render_block_in(block: &BlockSpec, theme: &str, _first: bool, _last: bool, pa
             match e.kind {
                 ElemKind::Label => {
                     let text = match (e.item, row.source) {
-                        (Some(i), Source::Row(_)) => match &items[i] { Item::Label(t) => t.clone(), _ => String::new() },
+                        (Some(i), Source::Row(_) | Source::MouthHead(..)) => match &items[i] { Item::Label(t) => t.clone(), _ => String::new() },
                         (_, Source::Mouth(i)) | (_, Source::MouthLabel(i)) => p.mouths[i].label.clone().unwrap_or_default(),
                         _ => String::new(),
                     };

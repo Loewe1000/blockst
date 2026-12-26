@@ -70,6 +70,10 @@ pub struct BlockSpec {
     pub segments: Vec<SegmentSpec>,
     #[serde(default)]
     pub body: Vec<BlockSpec>,
+    /// The `else if` arms of a Blockly if, in order: each carries its own
+    /// condition row as segments and its own mouth as body.
+    #[serde(default)]
+    pub else_ifs: Vec<BlockSpec>,
     #[serde(default)]
     pub else_body: Vec<BlockSpec>,
     #[serde(default)]

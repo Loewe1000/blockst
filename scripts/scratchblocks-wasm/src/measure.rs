@@ -371,6 +371,7 @@ pub fn block_size(block: &BlockSpec) -> (f32, f32) {
                     source_line: None,
                     segments: remaining_segments,
                     body: vec![],
+                    else_ifs: Vec::new(),
                     else_body: vec![],
                     else_segments: vec![],
                 mouth: None,

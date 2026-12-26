@@ -174,6 +174,12 @@
     for child in node.at("body", default: ()) {
       queue.push(child)
     }
+    // The arms themselves have no line; what they guard does.
+    for arm in node.at("else-ifs", default: ()) {
+      for child in arm.at("body", default: ()) {
+        queue.push(child)
+      }
+    }
     for child in node.at("else-body", default: ()) {
       queue.push(child)
     }

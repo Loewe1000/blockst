@@ -482,3 +482,26 @@ fn the_standard_blocks_read_blocklys_own_message_files() {
     assert_eq!(parse_in("répéter (10) fois\nende", "fr")[0]["id"], "controls_repeat_ext");
     assert_eq!(parse_in("wiederhole (10)-mal:\nend", "de")[0]["id"], "controls_repeat_ext");
 }
+
+/// `sonst falls` adds a condition row and a mouth of its own to the block.
+#[test]
+fn sonst_falls_adds_a_row_and_a_mouth() {
+    let code = "falls <auf Kiste>\n  gehe nach rechts\nsonst falls <auf Kiste>\n  gehe nach links\nsonst\n  gehe nach oben\nende";
+    let nodes = parse(code, "jwinf");
+    assert_eq!(nodes.as_array().unwrap().len(), 1, "{nodes}");
+    assert_eq!(nodes[0]["else-ifs"][0]["body"][0]["id"], "west", "{nodes}");
+    assert_eq!(nodes[0]["else-body"][0]["id"], "north", "{nodes}");
+    let svg = render(code, "jwinf");
+    assert_eq!(svg.matches(">mache<").count(), 2, "{svg}");
+    assert_eq!(svg.matches(">auf Kiste<").count(), 2, "{svg}");
+}
+
+/// A translated locale has the arm too, with its own word beside the mouth.
+#[test]
+fn else_if_works_in_a_translated_blockly_locale() {
+    let payload = serde_json::json!({ "code": "si <vrai>\nsinon si <vrai>\nfin", "profile": "blockly", "language": "fr" });
+    let nodes: serde_json::Value = serde_json::from_str(&parse_request_json(&payload.to_string()).unwrap()).unwrap();
+    assert_eq!(nodes[0]["else-ifs"].as_array().map(Vec::len), Some(1), "{nodes}");
+    let svg = render_request_json(&payload.to_string()).unwrap();
+    assert_eq!(svg.matches(">faire<").count(), 2, "{svg}");
+}

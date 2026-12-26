@@ -274,3 +274,35 @@ fn the_calliope_translations_inherit_the_microbit_ones() {
     assert!(svg.contains("fill=\"#54c9c9\""), "{svg}");
     assert!(!svg.contains("fill=\"#1e90ff\""), "{svg}");
 }
+
+// --- else if ---------------------------------------------------------------
+
+/// The arms of an if sit in `else-ifs`, and only the blocks inside them are
+/// numbered: body, else-if bodies, else body.
+#[test]
+fn else_if_arms_are_part_of_the_if() {
+    let node = &parse("wenn <wahr> dann\n  zeige Zahl (1)\nansonsten wenn <falsch> dann\n  zeige Zahl (2)\nansonsten wenn <wahr> dann\nansonsten\n  zeige Zahl (3)\nende", "makecode", "de")[0];
+    let arms = node["else-ifs"].as_array().expect("arms");
+    assert_eq!(arms.len(), 2, "{node}");
+    assert_eq!(arms[0]["body"][0]["line"], 3, "{node}");
+    assert_eq!(node["else-body"][0]["line"], 4, "{node}");
+    assert!(arms[0].get("line").is_none(), "{node}");
+    let plain = &parse("wenn <wahr> dann\nende", "makecode", "de")[0];
+    assert!(plain.get("else-ifs").is_none(), "{plain}");
+}
+
+/// Every arm has a condition row with a minus at the right edge, and there is
+/// still one plus row.
+#[test]
+fn an_else_if_row_is_drawn_like_the_if_row() {
+    let svg = render("wenn <wahr> dann\nansonsten wenn <falsch> dann\nansonsten\nende", "makecode", "de");
+    assert!(svg.contains(">ansonsten wenn<") || svg.contains(">wenn<"), "{svg}");
+    assert_eq!(svg.matches("<circle").count(), 3, "two minus, one plus: {svg}");
+}
+
+#[test]
+fn else_if_follows_the_editors_words_in_other_languages() {
+    for (code, lang) in [("if <true> then\nelse if <true> then\nend", "en"), ("si <vrai> alors\nsinon si <vrai> alors\nfin", "fr")] {
+        assert_eq!(parse(code, "makecode", lang)[0]["else-ifs"].as_array().map(Vec::len), Some(1), "{lang}");
+    }
+}

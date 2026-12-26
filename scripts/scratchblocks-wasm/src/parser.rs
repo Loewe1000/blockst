@@ -158,6 +158,8 @@ pub(crate) struct ParsedBlock {
     language: String,
     children: Vec<Child>,
     body: Vec<ParsedBlock>,
+    /// `else if` arms, each with its condition as children and its own body.
+    else_ifs: Vec<ParsedBlock>,
     else_body: Vec<ParsedBlock>,
     has_else: bool,
     line_number: Option<u32>,
@@ -175,6 +177,10 @@ pub struct PublicNode {
     pub parts: Vec<PublicPart>,
     #[serde(default, rename = "body")]
     pub body: Vec<PublicNode>,
+    /// The `else if` arms, in order: `parts` hold the condition, `body` what it
+    /// guards. They are no blocks of their own and carry no line number.
+    #[serde(default, rename = "else-ifs", skip_serializing_if = "Vec::is_empty")]
+    pub else_ifs: Vec<PublicNode>,
     #[serde(default, rename = "else-body")]
     pub else_body: Vec<PublicNode>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -333,6 +339,7 @@ fn collect_texts(blocks: &[ParsedBlock], texts: &mut std::collections::BTreeSet<
             }
         }
         collect_texts(&block.body, texts);
+        collect_texts(&block.else_ifs, texts);
         collect_texts(&block.else_body, texts);
     }
 }
@@ -354,7 +361,7 @@ fn data() -> &'static ParserData {
         for &(code, locale_toml) in all_locales {
             let locale: LocaleToml = toml::from_str(locale_toml)
                 .unwrap_or_else(|e| panic!("locales/{code}.toml: {e}"));
-            let native_specs: HashMap<String, String> = locale.specs;
+            let mut native_specs: HashMap<String, String> = locale.specs;
             // A dialect locale brings its own catalog. Its ids never collide
             // with the Scratch ones (checked when the data is generated), and
             // an id that already exists keeps its Scratch definition.
@@ -389,6 +396,21 @@ fn data() -> &'static ParserData {
                 .get("control_else")
                 .cloned()
                 .unwrap_or_else(|| "else".to_string());
+
+            // Both Blockly and MakeCode word the arm `else if` as their `else`
+            // followed by their `if`: "sonst falls %1", "ansonsten wenn %1
+            // dann". So the line needs no translation of its own.
+            // A translation without shapes of its own takes them from the
+            // locale it inherits, as it does for every other block.
+            if let Some(if_spec) = native_specs.get("controls_if").cloned() {
+                native_specs.insert("control_else_if".to_string(), format!("{else_spec} {if_spec}"));
+            }
+            if let Some(mut def) = defs.get("controls_if").cloned() {
+                def.shape = "celseif".to_string();
+                def.icon = None;
+                defs.insert("control_else_if".to_string(), def.clone());
+                commands_by_id.entry("control_else_if".to_string()).or_insert(def);
+            }
 
             // Extract define/call keywords from locale templates
             // Template format: "define %1" → keyword = "define"
@@ -456,6 +478,9 @@ fn data() -> &'static ParserData {
             for (block_id, label) in &locale.mouths {
                 if !own_ids.contains(block_id) {
                     pending_mouths.push((code.to_string(), block_id.clone(), label.clone()));
+                    if block_id == "controls_if" {
+                        pending_mouths.push((code.to_string(), "control_else_if".to_string(), label.clone()));
+                    }
                 }
             }
 
@@ -579,6 +604,9 @@ fn assign_line_numbers(blocks: &mut [ParsedBlock], line: &mut u32) {
         block.line_number = Some(*line);
         *line += 1;
         assign_line_numbers(&mut block.body, line);
+        for arm in &mut block.else_ifs {
+            assign_line_numbers(&mut arm.body, line);
+        }
         assign_line_numbers(&mut block.else_body, line);
     }
 }
@@ -599,6 +627,7 @@ fn collect_labels(blocks: &[ParsedBlock], seen: &mut std::collections::BTreeSet<
             }
         }
         collect_labels(&block.body, seen)?;
+        collect_labels(&block.else_ifs, seen)?;
         collect_labels(&block.else_body, seen)?;
     }
     Ok(())
@@ -684,6 +713,7 @@ fn to_public_node(block: ParsedBlock) -> PublicNode {
             })
             .collect(),
         body: block.body.into_iter().map(to_public_node).collect(),
+        else_ifs: block.else_ifs.into_iter().map(to_public_node).collect(),
         else_body: block.else_body.into_iter().map(to_public_node).collect(),
         line: block.line_number,
         source_line: block.source_line,
@@ -755,6 +785,7 @@ fn to_render_block_in(block: ParsedBlock, in_loop: bool) -> BlockSpec {
                         language: block.language.clone(),
                         children: vec![Child::Label(input.value.clone())],
                         body: Vec::new(),
+                        else_ifs: Vec::new(),
                         else_body: Vec::new(),
                         has_else: false,
                         line_number: None,
@@ -805,6 +836,7 @@ fn to_render_block_in(block: ParsedBlock, in_loop: bool) -> BlockSpec {
         icon,
         segments,
         body: block.body.into_iter().map(|b| to_render_block_in(b, in_loop || is_loop)).collect(),
+        else_ifs: block.else_ifs.into_iter().map(|b| to_render_block_in(b, in_loop)).collect(),
         else_body: block.else_body.into_iter().map(|b| to_render_block_in(b, in_loop || is_loop)).collect(),
         else_segments: else_segs,
     }
@@ -1042,6 +1074,12 @@ impl<'a> Parser<'a> {
             return Ok(block);
         }
         block.body = self.parse_mouth(lines, index)?;
+        while block.id == "controls_if" && *index < lines.len() && lines[*index].shape == "celseif" {
+            let mut arm = lines[*index].block.clone();
+            *index += 1;
+            arm.body = self.parse_mouth(lines, index)?;
+            block.else_ifs.push(arm);
+        }
         if *index < lines.len() && lines[*index].shape == "celse" {
             *index += 1;
             block.else_body = self.parse_mouth(lines, index)?;
@@ -1057,7 +1095,7 @@ impl<'a> Parser<'a> {
         let mut blocks = Vec::new();
         while *index < lines.len() {
             let shape = lines[*index].shape.as_str();
-            if matches!(shape, "celse" | "cend" | "hat" | "define-hat") {
+            if matches!(shape, "celseif" | "celse" | "cend" | "hat" | "define-hat") {
                 break;
             }
             blocks.push(self.attach_bodies(lines, index)?);
@@ -1118,6 +1156,7 @@ impl<'a> Parser<'a> {
                             language: self.languages[0].code.clone(),
                             children,
                             body: Vec::new(),
+                            else_ifs: Vec::new(),
                             else_body: Vec::new(),
                             has_else: false,
                             line_number: None,
@@ -1137,6 +1176,7 @@ impl<'a> Parser<'a> {
                             language: self.languages[0].code.clone(),
                             children,
                             body: Vec::new(),
+                            else_ifs: Vec::new(),
                             else_body: Vec::new(),
                             has_else: false,
                             line_number: None,
@@ -1177,6 +1217,7 @@ impl<'a> Parser<'a> {
             language: language.code.clone(),
             children: canonical_children(spec, false, Vec::new()),
             body: Vec::new(),
+            else_ifs: Vec::new(),
             else_body: Vec::new(),
             has_else: false,
             line_number: None,
@@ -1206,6 +1247,7 @@ impl<'a> Parser<'a> {
                 language: language.code.clone(),
                 children: canonical_children(spec, false, content_children),
                 body: Vec::new(),
+                else_ifs: Vec::new(),
                 else_body: Vec::new(),
                 has_else: false,
                 line_number: None,
@@ -1222,6 +1264,7 @@ impl<'a> Parser<'a> {
             language: self.languages[0].code.clone(),
             children: content_children,
             body: Vec::new(),
+            else_ifs: Vec::new(),
             else_body: Vec::new(),
             has_else: false,
             line_number: None,
@@ -1374,6 +1417,7 @@ impl<'a> Parser<'a> {
                             Child::Label(input.value.clone()),
                         ],
                         body: Vec::new(),
+                        else_ifs: Vec::new(),
                         else_body: Vec::new(),
                         has_else: false,
                         line_number: None,
@@ -1418,6 +1462,7 @@ impl<'a> Parser<'a> {
                         language: self.languages[0].code.clone(),
                         children: vec![Child::Label(input.value.clone())],
                         body: Vec::new(),
+                        else_ifs: Vec::new(),
                         else_body: Vec::new(),
                         has_else: false,
                         line_number: None,
@@ -1454,6 +1499,7 @@ impl<'a> Parser<'a> {
                     children,
                 ),
                 body: Vec::new(),
+                else_ifs: Vec::new(),
                 else_body: Vec::new(),
                 has_else: false,
                 line_number: None,
@@ -1469,6 +1515,7 @@ impl<'a> Parser<'a> {
             language: self.languages[0].code.clone(),
             children,
             body: Vec::new(),
+            else_ifs: Vec::new(),
             else_body: Vec::new(),
             has_else: false,
             line_number: None,
@@ -2108,7 +2155,7 @@ fn color_parameters_in(block: &mut ParsedBlock, params: &[String]) {
             }
         }
     }
-    for inner in block.body.iter_mut().chain(block.else_body.iter_mut()) {
+    for inner in block.body.iter_mut().chain(block.else_ifs.iter_mut()).chain(block.else_body.iter_mut()) {
         color_parameters_in(inner, params);
     }
 }
