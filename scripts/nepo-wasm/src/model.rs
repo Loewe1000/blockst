@@ -95,7 +95,7 @@ pub struct BlockSpec {
     /// error messages.
     #[serde(default)]
     pub id: String,
-    /// `start` | `statement` | `cap` | `value`
+    /// `start` | `definition` | `statement` | `cap` | `value`
     pub shape: String,
     pub category: String,
     /// Data types this block reports, for `value` blocks: Number, String,

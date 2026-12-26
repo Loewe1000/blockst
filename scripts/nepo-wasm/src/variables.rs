@@ -114,6 +114,11 @@ fn collect(blocks: &[BlockSpec], types: &mut HashMap<String, String>) {
                 types.insert(name, kind);
             }
         }
+        if block.id == crate::procedures::PARAMETER {
+            if let (Some(name), Some(kind)) = (declared_name(block), block.check.first()) {
+                types.insert(name, kind.clone());
+            }
+        }
         if block.id == COUNTING_LOOP {
             if let Some(name) = declared_name(block) {
                 types.insert(name, "Number".to_string());

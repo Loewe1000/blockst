@@ -80,6 +80,13 @@ mbedActions_display_setPixel = "set LED x %X | y %Y | brightness %BRIGHTNESS"
 foreign_statement = "unknown block %NAME | %DO"
 foreign_value = "unknown value %NAME"
 
+robProcedures_defnoreturn = "%MUTATOR %NAME %WITH | %ST | %STACK"
+robProcedures_defreturn = "%MUTATOR %NAME %WITH | %ST | %STACK | return %TYPE %RETURN"
+robLocalVariables_declare = "%MUTATOR variable %VAR : %TYPE"
+robProcedures_callnoreturn = "%NAME"
+robProcedures_callreturn = "%NAME"
+robProcedures_ifreturn = "if %CONDITION return %VALUE"
+
 [dropdowns]
 math_single.OP = ["square root", "square", "absolute", "-", "ln", "log10", "e^", "10^"]
 math_trig.OP = ["sin", "cos", "tan", "asin", "acos", "atan"]
@@ -143,7 +150,20 @@ robLists_getIndex.WHERE = ["#", "# from end", "first", "last"]
 robLists_setIndex.MODE = ["set", "insert at"]
 robLists_setIndex.WHERE = ["#", "# from end", "first", "last"]
 
+robProcedures_defnoreturn.WITH = [" ", "with:"]
+robProcedures_defreturn.WITH = [" ", "with:"]
+robLocalVariables_declare.TYPE = [
+  "Number", "Boolean", "String", "Colour", "Image",
+  "List Number", "List Boolean", "List String", "List Colour", "List Image",
+]
+robProcedures_defreturn.TYPE = [
+  "Number", "Boolean", "String", "Colour", "Image",
+  "List Number", "List Boolean", "List String", "List Colour", "List Image",
+]
+
 [aliases]
+# The word the source has in front of a function; the block has none.
+robProcedures_defnoreturn = ["function %NAME %WITH"]
 robControls_start = ["Start"]
 mbedActions_display_text = ["show text %OUT", "Show Text %OUT"]
 mbedActions_display_image = ["show image %VALUE", "Show Image %VALUE"]

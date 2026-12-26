@@ -234,6 +234,8 @@ fn connections(shape: &str) -> (bool, bool, bool) {
         // The Start block cannot be preceded by anything.
         "start" => (false, true, false),
         "cap" => (true, false, false),
+        // A function stands by itself: nothing above it, nothing below.
+        "definition" => (false, false, false),
         "value" => (false, false, true),
         _ => (true, true, false),
     }

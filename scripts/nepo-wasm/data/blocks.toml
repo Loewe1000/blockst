@@ -441,6 +441,69 @@ category = "variable"
 fields.VAR = { kind = "variable", default = "Element" }
 fields.VALUE = { kind = "value" }
 
+# ===== FUNCTIONS (blocks/procedures.js) ==================================
+# Neither the definition nor the call has a word that says what it is; the
+# colour does. `WITH` is "mit:" while there are parameters (`domToMutation`),
+# and an empty label otherwise. How a source writes these: src/procedures.rs.
+[blocks.robProcedures_defnoreturn]
+platforms = ["calliope", "calliopev3", "microbit"]
+shape = "definition"
+category = "procedure"
+fields.MUTATOR = { kind = "icon", default = "plus" }
+fields.NAME = { kind = "variable_name", default = "macheEtwas" }
+fields.WITH = { kind = "label", label_from = "ST" }
+fields.ST = { kind = "statement", optional = true, check = "declarationLocal" }
+fields.STACK = { kind = "statement" }
+
+[blocks.robProcedures_defreturn]
+platforms = ["calliope", "calliopev3", "microbit"]
+shape = "definition"
+category = "procedure"
+fields.MUTATOR = { kind = "icon", default = "plus" }
+fields.NAME = { kind = "variable_name", default = "macheEtwas" }
+fields.WITH = { kind = "label", label_from = "ST" }
+fields.ST = { kind = "statement", optional = true, check = "declarationLocal" }
+fields.STACK = { kind = "statement" }
+fields.TYPE = { kind = "dropdown", values = [
+  "Number", "Boolean", "String", "Colour", "Image",
+  "Array_Number", "Array_Boolean", "Array_String", "Array_Colour", "Array_Image",
+] }
+fields.RETURN = { kind = "value", check_from = "TYPE", align = "right" }
+
+[blocks.robLocalVariables_declare]
+platforms = ["calliope", "calliopev3", "microbit"]
+shape = "statement"
+category = "procedure"
+connection = "declarationLocal"
+# Not a plug: the type the uses of the parameter take over.
+check_from = "TYPE"
+fields.MUTATOR = { kind = "icon", default = "minus" }
+fields.VAR = { kind = "variable_name", default = "x" }
+fields.TYPE = { kind = "dropdown", values = [
+  "Number", "Boolean", "String", "Colour", "Image",
+  "Array_Number", "Array_Boolean", "Array_String", "Array_Colour", "Array_Image",
+] }
+
+# One more row per parameter, added by src/procedures.rs.
+[blocks.robProcedures_callnoreturn]
+platforms = ["calliope", "calliopev3", "microbit"]
+shape = "statement"
+category = "procedure"
+fields.NAME = { kind = "name" }
+
+[blocks.robProcedures_callreturn]
+platforms = ["calliope", "calliopev3", "microbit"]
+shape = "value"
+category = "procedure"
+fields.NAME = { kind = "name" }
+
+[blocks.robProcedures_ifreturn]
+platforms = ["calliope", "calliopev3", "microbit"]
+shape = "statement"
+category = "procedure"
+fields.CONDITION = { kind = "inline_value", check = "Boolean" }
+fields.VALUE = { kind = "inline_value" }
+
 # `blocks/variables.js`: `robGlobalVariables_declare` is coloured
 # CAT_ACTIVITY_RGB, not the variable violet — it belongs to the Start block it
 # lives in. Its name is a `FieldTextInput`, not the `FieldVariable` dropdown

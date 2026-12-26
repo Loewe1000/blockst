@@ -445,6 +445,12 @@ pub fn build_block(
                                 .label_from
                                 .as_deref()
                                 .and_then(|source| {
+                                    // "mit:" is there once the mouth of the
+                                    // parameters is.
+                                    if def.fields.get(source).is_some_and(|f| f.kind == "statement") {
+                                        let filled = matches!(bindings.get(source), Some(Binding::Statement(b)) if !b.is_empty());
+                                        return Some(usize::from(filled));
+                                    }
                                     let chosen = selected_label(id, source, language, bindings);
                                     language
                                         .dropdown_options(id, source)
@@ -484,6 +490,15 @@ pub fn build_block(
                             };
                             fields.push(SegmentSpec::Input { value: selected });
                         }
+                        // The name of a function on the block that calls it:
+                        // it is changed at the definition only.
+                        "name" => fields.push(SegmentSpec::Text {
+                            value: match bindings.get(name) {
+                                Some(Binding::Variable(text)) => text.clone(),
+                                _ => String::new(),
+                            },
+                            monospace: false,
+                        }),
                         // Generic sensors with only one available mode still
                         // use Blockly's editable FieldDropdown, but it has no
                         // arrow. Model it as an input-shaped fixed choice.

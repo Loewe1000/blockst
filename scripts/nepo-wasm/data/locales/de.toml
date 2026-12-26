@@ -110,6 +110,13 @@ mbedActions_display_setPixel = "Setze LED x %X | y %Y | Helligkeit %BRIGHTNESS"
 foreign_statement = "Unbekannter Block %NAME | %DO"
 foreign_value = "unbekannter Wert %NAME"
 
+robProcedures_defnoreturn = "%MUTATOR %NAME %WITH | %ST | %STACK"
+robProcedures_defreturn = "%MUTATOR %NAME %WITH | %ST | %STACK | gib zurück %TYPE %RETURN"
+robLocalVariables_declare = "%MUTATOR Variable %VAR : %TYPE"
+robProcedures_callnoreturn = "%NAME"
+robProcedures_callreturn = "%NAME"
+robProcedures_ifreturn = "wenn %CONDITION gib zurück %VALUE"
+
 [dropdowns]
 math_single.OP = ["Quadratwurzel", "Quadrat", "Absolutwert", "-", "ln", "log10", "e^", "10^"]
 math_trig.OP = ["sin", "cos", "tan", "asin", "acos", "atan"]
@@ -183,7 +190,20 @@ robLists_setIndex.WHERE = ["#tes", "#tes von hinten", "erstes", "letztes"]
 
 # These short forms were accepted by the original prototype. Keep them as
 # parsing aliases while the renderer prints Open Roberta's current wording.
+robProcedures_defnoreturn.WITH = [" ", "mit:"]
+robProcedures_defreturn.WITH = [" ", "mit:"]
+robLocalVariables_declare.TYPE = [
+  "Zahl", "logischer Wert", "Zeichenkette", "Farbe", "Bild",
+  "Liste Zahl", "Liste logischer Wert", "Liste Zeichenkette", "Liste Farbe", "Liste Bild",
+]
+robProcedures_defreturn.TYPE = [
+  "Zahl", "logischer Wert", "Zeichenkette", "Farbe", "Bild",
+  "Liste Zahl", "Liste logischer Wert", "Liste Zeichenkette", "Liste Farbe", "Liste Bild",
+]
+
 [aliases]
+# The word the source has in front of a function; the block has none.
+robProcedures_defnoreturn = ["Funktion %NAME %WITH"]
 robControls_start = ["Programmstart"]
 robControls_loopForever = ["Wiederhole fortlaufend | mache %DO", "Wiederhole unendlich | mache %DO"]
 actions_rgbLed_hidden_on_calliope = ["Schalte RGB LED an %COLOUR", "Schalte RGB-LED ein %COLOUR", "Schalte LED an %COLOUR"]

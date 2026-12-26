@@ -823,6 +823,26 @@ the logic, loop, radio and sensor blocks of the lab's expert toolbox —
 sheet of every block added after 0.4.0, and the comparison against Open
 Roberta's own drawings.
 
+### Functions in NEPO
+
+`Funktion` opens a definition; the lab's own blocks show only the name. The
+parameters are indented under it, then the body, and `gib zurück` ends a
+function with a result. A call has its values in brackets:
+
+```typst
+#nepo("Funktion quadrat
+  Variable seite : Zahl
+  wenn seite > 100 gib zurück 0
+gib zurück seite × seite
+
+Start
+  Zeige Text quadrat(3)")
+```
+
+`blinken()` calls a function without parameters, `quadrat(seite: 3)` names the
+parameter, which a call shown without its definition needs. In English:
+`function`, `variable`, `return`.
+
 ### Open Roberta programs
 
 `nepo-project()` reads the `.xml` the lab exports:
@@ -832,7 +852,7 @@ Roberta's own drawings.
 #for s in p.scripts { nepo(s, platform: p.platform) }
 ```
 
-Blocks Blockst does not have yet (functions, motors, pins, …) become a grey
+Blocks Blockst does not have yet (motors, pins, …) become a grey
 "Unbekannter Block" with their id, and `p.unknown` lists them. A menu "gib
 gedrückt Taste A" is written as the sensor's own block, "Taste A gedrückt?". In
 the notation, `()` is a socket left empty.

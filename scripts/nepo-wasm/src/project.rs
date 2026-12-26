@@ -7,6 +7,7 @@
 //! grey block with its id, so that a gap in a program shows.
 
 use crate::catalog::{self, FieldDef, Language, Token};
+use crate::procedures;
 use roxmltree::{Document, Node};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -220,15 +221,48 @@ impl Writer<'_> {
             }
             return;
         }
-        let line = self.words(&id, block, 0);
+        if matches!(id.as_str(), procedures::DEFINE | procedures::DEFINE_RETURN) {
+            self.written.push(id.clone());
+            let name = field(block, "NAME").unwrap_or_default();
+            lines.push(format!("{pad}{} {name}", procedures::keyword(self.language)));
+            for mouth in ["ST", "STACK"] {
+                self.body(block, mouth, depth, lines);
+            }
+            if id == procedures::DEFINE_RETURN {
+                let row = procedures::return_row(self.language).cloned().unwrap_or_default();
+                let line = self.row(&id, block, row, 0);
+                lines.push(format!("{pad}{line}"));
+            }
+            return;
+        }
+        let line = if id == procedures::CALL { self.call(&id, block) } else { self.words(&id, block, 0) };
         lines.push(format!("{pad}{line}"));
         for mouth in ["ST", "DO"] {
             self.body(block, mouth, depth, lines);
         }
     }
 
+    /// `name(parameter: value)`. The parameters are named, because a call may
+    /// end up on a page without its definition.
+    fn call(&mut self, id: &str, block: Node) -> String {
+        self.written.push(id.to_string());
+        let mutation = block.children().find(|n| named(*n, "mutation"));
+        let name = mutation.and_then(|n| n.attribute("name")).or_else(|| field(block, "NAME")).unwrap_or_default();
+        let parameters = mutation.into_iter().flat_map(|n| n.children()).filter(|n| named(*n, "arg"));
+        let mut arguments = Vec::new();
+        for (index, parameter) in parameters.enumerate() {
+            let inner = parts(block, "value", &format!("ARG{index}")).and_then(|n| n.children().find(|c| named(*c, "block")));
+            let value = inner.map_or("()".to_string(), |inner| self.value(inner));
+            arguments.push(format!("{}: {value}", parameter.attribute("name").unwrap_or_default()));
+        }
+        format!("{name}({})", arguments.join(", "))
+    }
+
     fn value(&mut self, block: Node) -> String {
         let id = catalog_id(block);
+        if id == procedures::CALL_VALUE && self.known(&id) {
+            return self.call(&id, block);
+        }
         if !self.known(&id) || self.unlabelled(&id, block) {
             return format!("({})", self.foreign("foreign_value", kind(block)));
         }
@@ -254,22 +288,22 @@ impl Writer<'_> {
             self.written.push(id.to_string());
         }
         let def = &catalog::catalog().blocks[id];
-        let rows = self.language.specs[id].rows.clone();
+        let mouth = |t: &Token| matches!(t, Token::Field(name) if def.fields.get(name).is_some_and(|f| f.kind == "statement"));
+        let rows = self.language.specs[id].rows.iter().filter(|row| !row.iter().any(mouth));
+        self.row(id, block, rows.flatten().cloned().collect(), arm)
+    }
+
+    fn row(&mut self, id: &str, block: Node, row: Vec<Token>, arm: usize) -> String {
+        let def = &catalog::catalog().blocks[id];
         let mut out: Vec<String> = Vec::new();
-        for row in rows {
-            let mouth = |t: &Token| matches!(t, Token::Field(name) if def.fields.get(name).is_some_and(|f| f.kind == "statement"));
-            if row.iter().any(mouth) {
-                continue;
-            }
-            for token in row {
-                match token {
-                    Token::Literal(text) => out.push(text),
-                    Token::Field(name) => {
-                        let Some(field) = def.fields.get(&name) else { continue };
-                        let part = self.part(id, block, &name, field, arm);
-                        if !part.trim().is_empty() {
-                            out.push(part.trim().to_string());
-                        }
+        for token in row {
+            match token {
+                Token::Literal(text) => out.push(text),
+                Token::Field(name) => {
+                    let Some(field) = def.fields.get(&name) else { continue };
+                    let part = self.part(id, block, &name, field, arm);
+                    if !part.trim().is_empty() {
+                        out.push(part.trim().to_string());
                     }
                 }
             }
@@ -290,6 +324,8 @@ impl Writer<'_> {
                 match inner {
                     Some(inner) => self.value(inner),
                     None if def.optional || absent => String::new(),
+                    // In a function without a result there is nothing to fill.
+                    None if id == procedures::LEAVE && name == "VALUE" => String::new(),
                     None => "()".to_string(),
                 }
             }

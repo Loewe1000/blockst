@@ -16,6 +16,7 @@
 
 use crate::catalog::{self, Binding, Language, Pattern, Token};
 use crate::model::{BlockSpec, DocumentSpec, RowSpec, ScriptSpec, SegmentSpec};
+use crate::procedures;
 use crate::render::render_document;
 use serde::Deserialize;
 use std::cell::RefCell;
@@ -111,6 +112,9 @@ pub fn parse(
     let mut index = 0usize;
     let blocks = parse_stack(&lines, &mut index, 0, language, platform)?;
 
+    if let Some(line) = lines.get(index).filter(|line| is_return(&line.text, language)) {
+        return Err(misplaced_return(line));
+    }
     if index < lines.len() {
         return Err(format!(
             "nepo: line {}: '{}' is indented less than the block it follows.",
@@ -123,7 +127,10 @@ pub fn parse(
     // to show a single block on its own.
     let mut scripts: Vec<Vec<BlockSpec>> = Vec::new();
     for block in blocks {
-        let starts_script = block.shape == "start" || scripts.is_empty();
+        let alone = |block: &BlockSpec| block.shape == "definition";
+        let starts_script = block.shape == "start"
+            || alone(&block)
+            || scripts.last().is_none_or(|script| script.last().is_some_and(alone));
         if starts_script {
             scripts.push(vec![block]);
         } else {
@@ -131,6 +138,7 @@ pub fn parse(
         }
     }
 
+    procedures::connect(&mut scripts)?;
     crate::variables::apply_types(&mut scripts);
 
     Ok(scripts)
@@ -158,9 +166,27 @@ fn parse_stack(
             continue;
         }
 
+        // The result belongs to the function around this stack.
+        if is_return(&line.text, language) {
+            break;
+        }
+
         *index += 1;
-        let (mut id, mut bindings) = match_line(&line.text, language, platform)
-            .ok_or_else(|| unknown_line_error(line, language, platform))?;
+        let Some((mut id, mut bindings)) = match_line(&line.text, language, platform) else {
+            let call = match_call(&line.text, 0, procedures::CALL, language, platform)
+                .filter(|(_, end)| line.text[*end..].trim().is_empty())
+                .ok_or_else(|| unknown_line_error(line, language, platform))?;
+            blocks.push(call.0);
+            // An indent under it reads as "these follow me", as below.
+            if let Some(inner) = indented_after(lines, *index, line.indent) {
+                blocks.extend(parse_stack(lines, index, inner, language, platform)?);
+            }
+            continue;
+        };
+        if id == procedures::DEFINE {
+            blocks.push(parse_definition(lines, index, line.indent, bindings, language, platform)?);
+            continue;
+        }
 
         // Anything indented further belongs in this block's mouth.
         let child_indent = indented_after(lines, *index, line.indent);
@@ -253,6 +279,129 @@ fn parse_stack(
     }
 
     Ok(blocks)
+}
+
+/// A function: the parameters indented under its name, then the body, and at
+/// the end the line with the result, at the indent of the name or the body.
+fn parse_definition(
+    lines: &[Line],
+    index: &mut usize,
+    indent: usize,
+    mut bindings: HashMap<String, Binding>,
+    language: &Language,
+    platform: &str,
+) -> Result<BlockSpec, String> {
+    let mut id = procedures::DEFINE;
+    let inner = indented_after(lines, *index, indent);
+    if let Some(inner) = inner {
+        let mut parameters = Vec::new();
+        while let Some(line) = lines.get(*index).filter(|line| line.indent > indent) {
+            let pattern = &language.specs[procedures::PARAMETER];
+            let Some(found) = match_whole(pattern, &line.text, procedures::PARAMETER, language, platform) else { break };
+            parameters.push(catalog::build_block(procedures::PARAMETER, language, &found)?);
+            *index += 1;
+        }
+        bindings.insert("ST".to_string(), Binding::Statement(parameters));
+        if lines.get(*index).is_some_and(|line| line.indent > indent) {
+            let body = parse_stack(lines, index, inner, language, platform)?;
+            bindings.insert("STACK".to_string(), Binding::Statement(body));
+        }
+    }
+    if let Some(line) = lines.get(*index).filter(|line| line.indent >= indent && is_return(&line.text, language)) {
+        if line.indent != indent && Some(line.indent) != inner {
+            return Err(misplaced_return(line));
+        }
+        let row = procedures::return_row(language).cloned().unwrap_or_default();
+        // The type may be left out; the value tells it.
+        let untyped: Vec<Token> = row.iter().filter(|t| !matches!(t, Token::Field(name) if name == "TYPE")).cloned().collect();
+        let result = [row, untyped]
+            .into_iter()
+            .find_map(|row| match_whole(&Pattern { rows: vec![row] }, &line.text, procedures::DEFINE_RETURN, language, platform))
+            .ok_or_else(|| unknown_line_error(line, language, platform))?;
+        bindings.extend(result);
+        id = procedures::DEFINE_RETURN;
+        *index += 1;
+        if let Some(next) = lines.get(*index).filter(|next| next.indent > indent && !is_closer(&next.text)) {
+            return Err(format!("nepo: line {}: nothing can follow the result of a function.", next.number));
+        }
+    }
+    catalog::build_block(id, language, &bindings)
+}
+
+/// Does the line hand back the result of a function?
+fn is_return(text: &str, language: &Language) -> bool {
+    match procedures::return_row(language).and_then(|row| row.first()) {
+        Some(Token::Literal(word)) => match_literal(text, 0, word)
+            .is_some_and(|end| !text[end..].starts_with(|ch: char| ch.is_alphanumeric() || ch == '_')),
+        _ => false,
+    }
+}
+
+fn misplaced_return(line: &Line) -> String {
+    format!(
+        "nepo: line {}: '{}' is the last line of a function, at the indent of its name or its body.",
+        line.number, line.text
+    )
+}
+
+/// One pattern against a whole line.
+fn match_whole(
+    pattern: &Pattern,
+    text: &str,
+    id: &str,
+    language: &Language,
+    platform: &str,
+) -> Option<HashMap<String, Binding>> {
+    READ.with(|read| read.borrow_mut().clear());
+    let mut bindings = HashMap::new();
+    let end = match_tokens(&parse_tokens(pattern, id), text, 0, id, language, platform, &mut bindings)?;
+    text[end..].trim().is_empty().then_some(bindings)
+}
+
+/// `name(…)`, the bracket right behind the name. An argument may be left
+/// empty, and may name its parameter: `quadrat(seite: 50)`.
+fn match_call(
+    text: &str,
+    pos: usize,
+    id: &str,
+    language: &Language,
+    platform: &str,
+) -> Option<(BlockSpec, usize)> {
+    if !catalog::supports(id, platform) {
+        return None;
+    }
+    let (Binding::Variable(name), end) = match_variable(text, pos)? else { return None };
+    let mut pos = end + text[end..].starts_with('(').then_some(1)?;
+    let mut arguments = Vec::new();
+    loop {
+        pos = skip_space(text, pos);
+        if arguments.is_empty() && text[pos..].starts_with(')') {
+            break;
+        }
+        let mut label = None;
+        if let Some((Binding::Variable(word), end)) = match_variable(text, pos) {
+            let colon = skip_space(text, end);
+            if text[colon..].starts_with(':') {
+                label = Some(word);
+                pos = skip_space(text, colon + 1);
+            }
+        }
+        let mut value = None;
+        if text[pos..].starts_with("()") {
+            pos += 2;
+        } else if let Some((Binding::Value(block), end)) = match_value(text, pos, language, platform, TOP_LEVEL, false) {
+            value = Some(block);
+            pos = end;
+        }
+        arguments.push((label, value));
+        pos = skip_space(text, pos);
+        match text[pos..].chars().next()? {
+            ',' | ';' => pos += 1,
+            ')' => break,
+            _ => return None,
+        }
+    }
+    procedures::call(id, &name, arguments, language).ok().map(|block| (block, pos + 1))
 }
 
 /// The rows of every `sonst wenn` that follows an if: a condition and a mouth
@@ -410,7 +559,7 @@ fn parse_tokens<'a>(pattern: &'a Pattern, id: &str) -> Vec<&'a Token> {
 fn candidates<'a>(language: &'a Language, platform: &str) -> Vec<(&'a str, &'a Pattern, bool)> {
     let mut out: Vec<(&str, &Pattern, bool)> = Vec::new();
     for (id, pattern) in &language.specs {
-        if catalog::supports(id, platform) {
+        if catalog::supports(id, platform) && !procedures::has_own_syntax(id) {
             out.push((id.as_str(), pattern, true));
         }
     }
@@ -943,7 +1092,11 @@ fn read_value_body(
         }
     }
 
-    best.map(|((consumed, _, _), block)| (block, consumed))
+    let best = best.map(|((consumed, _, _), block)| (block, consumed));
+    match match_call(text, pos, procedures::CALL_VALUE, language, platform) {
+        Some(call) if best.as_ref().is_none_or(|(_, consumed)| call.1 > *consumed) => Some(call),
+        _ => best,
+    }
 }
 
 pub fn render_request(input: &str) -> Result<String, String> {

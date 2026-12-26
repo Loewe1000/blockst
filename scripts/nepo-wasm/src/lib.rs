@@ -16,6 +16,7 @@ pub mod matrix;
 pub mod measure;
 pub mod model;
 pub mod parser;
+pub mod procedures;
 pub mod project;
 pub mod variables;
 mod protocol;

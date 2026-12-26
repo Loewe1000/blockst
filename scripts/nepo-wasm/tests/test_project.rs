@@ -40,6 +40,42 @@ fn the_text_draws_the_same_blocks() {
 }
 
 #[test]
+fn a_function_comes_with_its_calls() {
+    let file = r#"<block_set xmlns="http://de.fhg.iais.roberta.blockly" robottype="calliope" xmlversion="3.1">
+      <instance x="1" y="1">
+        <block type="robControls_start"/>
+        <block type="robProcedures_callnoreturn"><mutation name="melde"/></block>
+        <block type="mbedActions_display_text"><field name="TYPE">TEXT</field><value name="OUT">
+          <block type="robProcedures_callreturn"><mutation name="plus" output_type="Number"><arg name="x" type="Number"/><arg name="y" type="Number"/></mutation>
+            <value name="ARG1"><block type="math_number"><field name="NUM">-4</field></block></value></block>
+        </value></block>
+      </instance>
+      <instance x="1" y="9">
+        <block type="robProcedures_defreturn"><mutation declare="true" return_type="Number"/><field name="NAME">plus</field><field name="TYPE">Number</field>
+          <repetitions>
+            <statement name="ST">
+              <block type="robLocalVariables_declare"><field name="VAR">x</field><field name="TYPE">Number</field></block>
+              <block type="robLocalVariables_declare"><field name="VAR">y</field><field name="TYPE">Number</field></block>
+            </statement>
+            <value name="RETURN"><block type="variables_get"><field name="VAR">x</field></block></value>
+          </repetitions></block>
+      </instance>
+      <instance x="1" y="19">
+        <block type="robProcedures_defnoreturn"><mutation declare="false"/><field name="NAME">melde</field>
+          <statement name="STACK"><block type="robProcedures_ifreturn"><mutation value="0"/></block></statement></block>
+      </instance>
+    </block_set>"#;
+    let project = project::read_xml(file.as_bytes(), "de", "").unwrap();
+    assert_eq!(project.scripts, [
+        "Start\n  melde()\n  Zeige Text plus(x: (), y: (-4))",
+        "Funktion plus\n  Variable x : Zahl\n  Variable y : Zahl\ngib zurück Zahl x",
+        "Funktion melde\n  wenn () gib zurück",
+    ]);
+    let parsed = parser::parse(&project.scripts.join("\n"), "de", "calliope").unwrap();
+    assert_eq!(parsed.len(), 3);
+}
+
+#[test]
 fn another_robot_is_named() {
     let ev3 = PUNKTE.replace("\"calliope\"", "\"ev3lejosv1\"");
     assert!(project::read_xml(ev3.as_bytes(), "de", "").err().unwrap().contains("ev3lejosv1"));
@@ -88,6 +124,8 @@ fn corpus() {
                 for line in script.lines() {
                     let line = line.trim_start();
                     if line == "sonst" || line == "else" || line.starts_with("sonst ") || line.starts_with("else ") { continue; }
+                    // Means something at the end of a function only.
+                    if line.starts_with("gib zurück") || line.starts_with("return") { continue; }
                     if let Err(e) = parser::parse(line, language, "calliope") {
                         wrong.push(format!("{language} {name}: {}", e.chars().take(200).collect::<String>()));
                     }
