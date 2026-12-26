@@ -18,6 +18,7 @@ use crate::catalog::{self, Binding, Language, Pattern, Token};
 use crate::model::{BlockSpec, DocumentSpec, RowSpec, ScriptSpec, SegmentSpec};
 use crate::render::render_document;
 use serde::Deserialize;
+use std::cell::RefCell;
 use std::collections::HashMap;
 
 #[derive(Debug, Deserialize)]
@@ -49,13 +50,26 @@ struct Line {
     number: usize,
 }
 
+/// Where a `//` comment begins, which is not inside a quoted text.
+fn comment_start(line: &str) -> usize {
+    let mut quote = None;
+    for (at, ch) in line.char_indices() {
+        match quote {
+            Some(open) if ch == open => quote = None,
+            Some(_) => {}
+            None if matches!(ch, '"' | '\'') => quote = Some(ch),
+            None if line[at..].starts_with("//") => return at,
+            None => {}
+        }
+    }
+    // A lone apostrophe opens no text.
+    if quote.is_some() { line.find("//").unwrap_or(line.len()) } else { line.len() }
+}
+
 fn scan(code: &str) -> Vec<Line> {
     let mut lines = Vec::new();
     for (index, raw) in code.lines().enumerate() {
-        let without_comment = match raw.find("//") {
-            Some(at) => &raw[..at],
-            None => raw,
-        };
+        let without_comment = &raw[..comment_start(raw)];
         if without_comment.trim().is_empty() {
             continue;
         }
@@ -439,6 +453,8 @@ fn match_line(
     language: &Language,
     platform: &str,
 ) -> Option<(String, HashMap<String, Binding>)> {
+    // The addresses belong to this line; the next one may reuse them.
+    READ.with(|read| read.borrow_mut().clear());
     let mut best: Option<(Rank, String, HashMap<String, Binding>)> = None;
 
     for (id, pattern, canonical) in candidates(language, platform) {
@@ -501,6 +517,12 @@ fn match_tokens(
                 if matches!(field.kind.as_str(), "spacer" | "icon") {
                     continue;
                 }
+                // "()" is a socket left empty on purpose, where a gap in the
+                // words would not tell which one is meant.
+                if matches!(field.kind.as_str(), "value" | "inline_value") && text[pos..].starts_with("()") {
+                    pos += 2;
+                    continue;
+                }
                 let matched = match field.kind.as_str() {
                     "dropdown" | "mode" | "image" => match_dropdown(text, pos, id, name, language),
                     "variable" | "variable_name" => match_variable(text, pos),
@@ -511,7 +533,8 @@ fn match_tokens(
                     "colour" => match_colour(text, pos),
                     "matrix" => match_matrix(text, pos),
                     "value" | "inline_value" => {
-                        match_value(text, pos, language, platform, inline_budget(id, language))
+                        let image = field.check_from.is_some() || field.check.iter().any(|check| check == "Image");
+                        match_value(text, pos, language, platform, inline_budget(id, language), image)
                     }
                     _ => return None,
                 };
@@ -569,6 +592,10 @@ fn precedence_level(id: &str) -> u8 {
 fn inline_budget(id: &str, language: &Language) -> u8 {
     if leads_with_inline(id, language) {
         precedence_level(id).saturating_sub(1)
+    } else if matches!(id, "math_modulo" | "math_single" | "math_trig" | "math_round") {
+        // "Rest von 10 ÷ 3" holds the division sign itself, and a function
+        // binds tighter than the calculation around it.
+        0
     } else if id == "logic_negate" {
         // A prefix operator, and one that binds tighter than `und`: "nicht
         // a und b" is "(nicht a) und b", as everywhere else. A comparison may
@@ -644,7 +671,11 @@ fn match_dropdown(
     // Longest first, so "A+B" wins over "A".
     options.sort_by_key(|option| std::cmp::Reverse(option.chars().count()));
     for option in options {
-        if let Some(end) = match_literal(text, pos, option) {
+        // "sin" is not the beginning of a variable called `single`.
+        let whole = |end: &usize| {
+            !(option.ends_with(char::is_alphanumeric) && text[*end..].starts_with(char::is_alphanumeric))
+        };
+        if let Some(end) = match_literal(text, pos, option).filter(whole) {
             return Some((Binding::Dropdown((*option).clone()), end));
         }
     }
@@ -770,6 +801,8 @@ fn match_value(
     language: &Language,
     platform: &str,
     inline_budget: u8,
+    // The socket takes an image, so "ja" is the picture and not a variable.
+    image: bool,
 ) -> Option<(Binding, usize)> {
     let rest = &text[pos..];
 
@@ -781,7 +814,7 @@ fn match_value(
         if let Some(close) = find_closing(rest) {
             let inner = &rest[1..close];
             if let Some((block, consumed)) =
-                match_value_body(inner, 0, language, platform, TOP_LEVEL)
+                match_value_body(inner, 0, language, platform, TOP_LEVEL, image)
             {
                 if inner[consumed..].trim().is_empty() {
                     best = Some((block, pos + close + 1));
@@ -794,7 +827,7 @@ fn match_value(
     // "(a oder b) und c" — so the unbracketed reading is tried as well and
     // the longer of the two wins. It terminates because every step down the
     // ladder lowers the budget.
-    if let Some((block, consumed)) = match_value_body(text, pos, language, platform, inline_budget)
+    if let Some((block, consumed)) = match_value_body(text, pos, language, platform, inline_budget, image)
     {
         if best
             .as_ref()
@@ -825,12 +858,43 @@ fn find_closing(text: &str) -> Option<usize> {
     None
 }
 
+/// The part of a line a value was read from, by address, with the budget and
+/// whether an image is wanted.
+type Spot = (usize, usize, u8, bool);
+
+thread_local! {
+    /// What was read where in the current line. Every block that begins with a
+    /// socket reads its first operand anew; without this the work multiplies
+    /// with each bracket, and a formula six deep takes minutes.
+    static READ: RefCell<HashMap<Spot, Option<(BlockSpec, usize)>>> = RefCell::new(HashMap::new());
+}
+
 fn match_value_body(
     text: &str,
     pos: usize,
     language: &Language,
     platform: &str,
     inline_budget: u8,
+    image: bool,
+) -> Option<(BlockSpec, usize)> {
+    let start = text.as_ptr() as usize + pos;
+    let spot = (start, text.as_ptr() as usize + text.len(), inline_budget, image);
+    if let Some(known) = READ.with(|read| read.borrow().get(&spot).cloned()) {
+        return known.map(|(block, length)| (block, pos + length));
+    }
+    let found = read_value_body(text, pos, language, platform, inline_budget, image);
+    READ.with(|read| read.borrow_mut().insert(spot, found.clone().map(|(block, end)| (block, end - pos))));
+    found
+}
+
+fn read_value_body(
+    text: &str,
+    pos: usize,
+    language: &Language,
+    platform: &str,
+    inline_budget: u8,
+    // The socket takes an image, so "ja" is the picture and not a variable.
+    image: bool,
 ) -> Option<(BlockSpec, usize)> {
     let mut best: Option<((usize, bool, std::cmp::Reverse<&str>), BlockSpec)> = None;
 
@@ -851,6 +915,20 @@ fn match_value_body(
         if let Some(consumed) =
             match_tokens(&tokens, text, pos, id, language, platform, &mut bindings)
         {
+            // A word that could as well name a variable is one, unless what it
+            // needs to be something else is there.
+            let bare = match id {
+                "math_single" | "math_trig" | "math_round" => !bindings.contains_key("NUM"),
+                "mbedImage_get_image" => {
+                    !image
+                        && matches!(bindings.get("IMAGE"), Some(Binding::Dropdown(name))
+                            if !language.dropdown_options(id, "IMAGE").iter().take(5).any(|known| known == name))
+                }
+                _ => false,
+            };
+            if bare {
+                continue;
+            }
             // Longest match first, then the same tie-breaks as a whole line.
             let rank = (consumed, id != "variables_get", std::cmp::Reverse(id));
             if best

@@ -78,14 +78,14 @@ fields.ST = { kind = "statement", optional = true, check = "declarationGlobal" }
 platforms = ["calliope", "calliopev3", "microbit"]
 shape = "statement"
 category = "action"
-fields.TYPE = { kind = "dropdown" }
+fields.TYPE = { kind = "dropdown", values = ["TEXT", "CHARACTER"] }
 fields.OUT = { kind = "value", check = ["Number", "Boolean", "String"] }
 
 [blocks.mbedActions_display_image]
 platforms = ["calliope", "calliopev3", "microbit"]
 shape = "statement"
 category = "action"
-fields.TYPE = { kind = "dropdown" }
+fields.TYPE = { kind = "dropdown", values = ["IMAGE", "ANIMATION"] }
 fields.VALUE = { kind = "value", check = "Image" }
 
 [blocks.mbedActions_display_clear]
@@ -97,8 +97,8 @@ category = "action"
 platforms = ["calliope", "calliopev3", "microbit"]
 shape = "statement"
 category = "action"
-fields.DURATION = { kind = "dropdown" }
-fields.NOTE = { kind = "dropdown" }
+fields.DURATION = { kind = "dropdown", values = ["2000", "1000", "500", "250", "125"] }
+fields.NOTE = { kind = "dropdown", values = ["261.626", "293.665", "329.628", "349.228", "391.995", "440.000", "493.883", "130.813", "138.591", "146.832", "155.563", "164.814", "174.614", "184.997", "195.998", "207.652", "220.000", "233.082", "246.942", "277.183", "311.127", "369.994", "415.305", "466.164", "523.251", "554.365", "587.330", "622.254", "659.255", "698.456", "739.989", "783.991", "830.609", "880.000", "932.328", "987.767", "1046.502", "1108.731", "1174.659", "1244.508", "1318.510", "1396.913", "1479.978", "1567.982", "1661.219", "1760.000", "1864.655", "1975.533"] }
 
 # The Calliope mini's built-in RGB LED. The older mbedActions_leds_on is
 # rewritten into this by the lab's expansion.xslt; the port is hidden, so the
@@ -124,35 +124,35 @@ platforms = ["calliope", "calliopev3", "microbit"]
 shape = "value"
 category = "sensor"
 check = "Boolean"
-fields.PORT = { kind = "dropdown" }
+fields.PORT = { kind = "dropdown", values = ["A", "B", "A+B"] }
 
 [blocks.robSensors_pintouch_getSample]
 platforms = ["calliope", "calliopev3", "microbit"]
 shape = "value"
 category = "sensor"
 check = "Boolean"
-fields.PORT = { kind = "dropdown" }
+fields.PORT = { kind = "dropdown", values = ["0", "1", "2", "3"] }
 
 [blocks.robSensors_gesture_getSample]
 platforms = ["calliope", "calliopev3", "microbit"]
 shape = "value"
 category = "sensor"
 check = "Boolean"
-fields.MODE = { kind = "dropdown" }
+fields.MODE = { kind = "dropdown", values = ["UP", "DOWN", "FACE_UP", "FACE_DOWN", "SHAKE", "FREEFALL"] }
 
 [blocks.robSensors_compass_getSample]
 platforms = ["calliope", "calliopev3", "microbit"]
 shape = "value"
 category = "sensor"
 check = "Number"
-fields.MODE = { kind = "mode" }
+fields.MODE = { kind = "mode", values = ["ANGLE"] }
 
 [blocks.robSensors_sound_getSample]
 platforms = ["calliope", "calliopev3", "microbit"]
 shape = "value"
 category = "sensor"
 check = "Number"
-fields.MODE = { kind = "mode" }
+fields.MODE = { kind = "mode", values = ["VALUE", "SOUND"] }
 
 [blocks.robSensors_timer_getSample]
 platforms = ["calliope", "calliopev3", "microbit"]
@@ -196,7 +196,7 @@ category = "sensor"
 check = "Number"
 fields.MODE = { kind = "mode" }
 fields.UNIT = { kind = "label" }
-fields.SLOT = { kind = "dropdown" }
+fields.SLOT = { kind = "dropdown", values = ["X", "Y", "Z", "STRENGTH"] }
 
 # ----- Grove sensors ------------------------------------------------------
 # The sensors a Calliope takes on its Grove sockets (A0, A1). Unlike the
@@ -221,7 +221,7 @@ platforms = ["calliope", "calliopev3"]
 shape = "value"
 category = "sensor"
 check = "Number"
-fields.MODE = { kind = "dropdown" }
+fields.MODE = { kind = "dropdown", values = ["HUMIDITY", "TEMPERATURE"] }
 fields.UNIT = { kind = "label", label_from = "MODE" }
 fields.PORT = { kind = "config_port" }
 
@@ -270,7 +270,7 @@ fields.DO = { kind = "statement" }
 platforms = ["calliope", "calliopev3", "microbit"]
 shape = "statement"
 category = "control"
-fields.MODE = { kind = "dropdown" }
+fields.MODE = { kind = "dropdown", values = ["UNTIL", "WHILE"] }
 fields.BOOL = { kind = "value", check = "Boolean" }
 fields.DO = { kind = "statement" }
 
@@ -345,7 +345,7 @@ platforms = ["calliope", "calliopev3", "microbit"]
 shape = "value"
 category = "logic"
 check = "Boolean"
-fields.BOOL = { kind = "dropdown" }
+fields.BOOL = { kind = "dropdown", values = ["TRUE", "FALSE"] }
 
 [blocks.logic_compare]
 platforms = ["calliope", "calliopev3", "microbit"]
@@ -353,7 +353,7 @@ shape = "value"
 category = "logic"
 check = "Boolean"
 fields.A = { kind = "inline_value" }
-fields.OP = { kind = "dropdown" }
+fields.OP = { kind = "dropdown", values = ["EQ", "NEQ", "LT", "LTE", "GT", "GTE"] }
 fields.B = { kind = "inline_value" }
 
 [blocks.logic_operation]
@@ -362,7 +362,7 @@ shape = "value"
 category = "logic"
 check = "Boolean"
 fields.A = { kind = "inline_value", check = "Boolean" }
-fields.OP = { kind = "dropdown" }
+fields.OP = { kind = "dropdown", values = ["AND", "OR"] }
 fields.B = { kind = "inline_value", check = "Boolean" }
 
 # `blocks/logic.js`: jsonInit with one input and no dummy after it, so
@@ -380,7 +380,7 @@ shape = "value"
 category = "math"
 check = "Number"
 fields.A = { kind = "inline_value", check = "Number" }
-fields.OP = { kind = "dropdown" }
+fields.OP = { kind = "dropdown", values = ["ADD", "MINUS", "MULTIPLY", "DIVIDE", "POWER"] }
 fields.B = { kind = "inline_value", check = "Number" }
 
 [blocks.math_random_int]
@@ -412,7 +412,7 @@ platforms = ["calliope", "calliopev3", "microbit"]
 shape = "value"
 category = "image"
 check = "Image"
-fields.IMAGE = { kind = "image" }
+fields.IMAGE = { kind = "image", values = ["HEART", "SMILE", "STICKFIGURE", "GIRAFFE", "UMBRELLA", "HEART_SMALL", "HAPPY", "CONFUSED", "ANGRY", "ASLEEP", "SURPRISED", "SILLY", "FABULOUS", "MEH", "YES", "NO", "TRIANGLE", "TRIANGLE_LEFT", "CHESSBOARD", "DIAMOND", "DIAMOND_SMALL", "SQUARE", "SQUARE_SMALL", "RABBIT", "COW", "MUSIC_CROTCHET", "MUSIC_QUAVER", "MUSIC_QUAVERS", "PITCHFORK", "XMAS", "PACMAN", "TARGET", "TSHIRT", "ROLLERSKATE", "DUCK", "HOUSE", "TORTOISE", "BUTTERFLY", "GHOST", "SWORD", "SKULL", "SNAKE", "SAD"] }
 
 [blocks.text_comment]
 platforms = ["calliope", "calliopev3", "microbit"]
@@ -508,6 +508,26 @@ fields.N4 = { kind = "spacer", default = "4" }
 fields.ADD4 = { kind = "value", check_from = "LIST_TYPE", optional = true, align = "right" }
 fields.N5 = { kind = "spacer", default = "5" }
 fields.ADD5 = { kind = "value", check_from = "LIST_TYPE", optional = true, align = "right" }
+fields.N6 = { kind = "spacer", default = "6" }
+fields.ADD6 = { kind = "value", check_from = "LIST_TYPE", optional = true, align = "right" }
+fields.N7 = { kind = "spacer", default = "7" }
+fields.ADD7 = { kind = "value", check_from = "LIST_TYPE", optional = true, align = "right" }
+fields.N8 = { kind = "spacer", default = "8" }
+fields.ADD8 = { kind = "value", check_from = "LIST_TYPE", optional = true, align = "right" }
+fields.N9 = { kind = "spacer", default = "9" }
+fields.ADD9 = { kind = "value", check_from = "LIST_TYPE", optional = true, align = "right" }
+fields.N10 = { kind = "spacer", default = "10" }
+fields.ADD10 = { kind = "value", check_from = "LIST_TYPE", optional = true, align = "right" }
+fields.N11 = { kind = "spacer", default = "11" }
+fields.ADD11 = { kind = "value", check_from = "LIST_TYPE", optional = true, align = "right" }
+fields.N12 = { kind = "spacer", default = "12" }
+fields.ADD12 = { kind = "value", check_from = "LIST_TYPE", optional = true, align = "right" }
+fields.N13 = { kind = "spacer", default = "13" }
+fields.ADD13 = { kind = "value", check_from = "LIST_TYPE", optional = true, align = "right" }
+fields.N14 = { kind = "spacer", default = "14" }
+fields.ADD14 = { kind = "value", check_from = "LIST_TYPE", optional = true, align = "right" }
+fields.N15 = { kind = "spacer", default = "15" }
+fields.ADD15 = { kind = "value", check_from = "LIST_TYPE", optional = true, align = "right" }
 
 # The remaining list blocks all set `inputsInline`, or are given it by
 # Blockly's own "dummy input after a value input" rule in `getInputsInline`,
@@ -552,7 +572,7 @@ check = "Number"
 fields.VALUE = { kind = "inline_value", check = [
   "Array_Number", "Array_String", "Array_Boolean", "Array_Colour", "Array_Connection", "Array_Image",
 ] }
-fields.END = { kind = "dropdown" }
+fields.END = { kind = "dropdown", values = ["FIRST", "LAST"] }
 fields.FIND = { kind = "inline_value" }
 
 # `updateAt_` hangs the WHERE dropdown on the AT input and moves it into
@@ -565,8 +585,8 @@ category = "list"
 fields.VALUE = { kind = "inline_value", check = [
   "Array_Number", "Array_String", "Array_Boolean", "Array_Colour", "Array_Connection", "Array_Image",
 ] }
-fields.MODE = { kind = "dropdown" }
-fields.WHERE = { kind = "dropdown" }
+fields.MODE = { kind = "dropdown", values = ["GET", "GET_REMOVE", "REMOVE"] }
+fields.WHERE = { kind = "dropdown", values = ["FROM_START", "FROM_END", "FIRST", "LAST"] }
 fields.AT = { kind = "inline_value", check = "Number", absent_from = "WHERE", absent_for = [2, 3] }
 
 [blocks.robLists_setIndex]
@@ -576,8 +596,8 @@ category = "list"
 fields.LIST = { kind = "inline_value", check = [
   "Array_Number", "Array_String", "Array_Boolean", "Array_Colour", "Array_Connection", "Array_Image",
 ] }
-fields.MODE = { kind = "dropdown" }
-fields.WHERE = { kind = "dropdown" }
+fields.MODE = { kind = "dropdown", values = ["SET", "INSERT"] }
+fields.WHERE = { kind = "dropdown", values = ["FROM_START", "FROM_END", "FIRST", "LAST"] }
 fields.AT = { kind = "inline_value", check = "Number", absent_from = "WHERE", absent_for = [2, 3] }
 fields.TO = { kind = "inline_value" }
 
@@ -607,3 +627,155 @@ platforms = ["calliope", "calliopev3", "microbit"]
 shape = "statement"
 category = "communication"
 fields.CONNECTION = { kind = "value", check = "Number" }
+
+# ===== From the expert toolbox ===========================================
+# Structures from OpenRoberta/blockly `blocks/math.js`, `logic.js`, `loops.js`,
+# `text.js`, `robActions.js` and `mbedActions.js`.
+
+[blocks.math_modulo]
+platforms = ["calliope", "calliopev3", "microbit"]
+shape = "value"
+category = "math"
+check = "Number"
+fields.DIVIDEND = { kind = "inline_value", check = "Number" }
+fields.DIVISOR = { kind = "inline_value", check = "Number" }
+
+[blocks.math_single]
+platforms = ["calliope", "calliopev3", "microbit"]
+shape = "value"
+category = "math"
+check = "Number"
+fields.OP = { kind = "dropdown", values = ["ROOT", "SQUARE", "ABS", "NEG", "LN", "LOG10", "EXP", "POW10"] }
+fields.NUM = { kind = "value", check = "Number" }
+
+[blocks.math_trig]
+platforms = ["calliope", "calliopev3", "microbit"]
+shape = "value"
+category = "math"
+check = "Number"
+fields.OP = { kind = "dropdown", values = ["SIN", "COS", "TAN", "ASIN", "ACOS", "ATAN"] }
+fields.NUM = { kind = "value", check = "Number" }
+
+# Without `e`: the label is one letter and would swallow a variable's name.
+[blocks.math_constant]
+platforms = ["calliope", "calliopev3", "microbit"]
+shape = "value"
+category = "math"
+check = "Number"
+fields.CONSTANT = { kind = "dropdown", values = ["PI", "GOLDEN_RATIO", "SQRT2", "SQRT1_2", "INFINITY"] }
+
+[blocks.math_number_property]
+platforms = ["calliope", "calliopev3", "microbit"]
+shape = "value"
+category = "math"
+check = "Boolean"
+fields.NUMBER_TO_CHECK = { kind = "inline_value", check = "Number" }
+fields.PROPERTY = { kind = "dropdown", values = ["EVEN", "ODD", "PRIME", "WHOLE", "POSITIVE", "NEGATIVE", "DIVISIBLE_BY"] }
+fields.DIVISOR = { kind = "inline_value", check = "Number", absent_from = "PROPERTY", absent_for = [0, 1, 2, 3, 4, 5] }
+
+[blocks.math_on_list]
+platforms = ["calliope", "calliopev3", "microbit"]
+shape = "value"
+category = "math"
+check = "Number"
+fields.OP = { kind = "dropdown", values = ["SUM", "MIN", "MAX", "AVERAGE", "MEDIAN", "STD_DEV", "RANDOM"] }
+fields.LIST = { kind = "value", check = "Array_Number" }
+
+[blocks.math_round]
+platforms = ["calliope", "calliopev3", "microbit"]
+shape = "value"
+category = "math"
+check = "Number"
+fields.OP = { kind = "dropdown", values = ["ROUND", "ROUNDUP", "ROUNDDOWN"] }
+fields.NUM = { kind = "value", check = "Number" }
+
+[blocks.math_constrain]
+platforms = ["calliope", "calliopev3", "microbit"]
+shape = "value"
+category = "math"
+check = "Number"
+fields.VALUE = { kind = "inline_value", check = "Number" }
+fields.LOW = { kind = "inline_value", check = "Number" }
+fields.HIGH = { kind = "inline_value", check = "Number" }
+
+[blocks.math_random_float]
+platforms = ["calliope", "calliopev3", "microbit"]
+shape = "value"
+category = "math"
+check = "Number"
+
+[blocks.logic_ternary]
+platforms = ["calliope", "calliopev3", "microbit"]
+shape = "value"
+category = "logic"
+fields.IF = { kind = "value", check = "Boolean" }
+fields.THEN = { kind = "value" }
+fields.ELSE = { kind = "value" }
+
+[blocks.robText_join]
+platforms = ["calliope", "calliopev3", "microbit"]
+shape = "value"
+category = "text"
+check = "String"
+fields.ADD0 = { kind = "value", check = ["Number", "String", "Boolean"] }
+fields.ADD1 = { kind = "value", check = ["Number", "String", "Boolean"] }
+fields.ADD2 = { kind = "value", check = ["Number", "String", "Boolean"], optional = true }
+fields.ADD3 = { kind = "value", check = ["Number", "String", "Boolean"], optional = true }
+fields.ADD4 = { kind = "value", check = ["Number", "String", "Boolean"], optional = true }
+fields.ADD5 = { kind = "value", check = ["Number", "String", "Boolean"], optional = true }
+
+[blocks.robText_append]
+platforms = ["calliope", "calliopev3", "microbit"]
+shape = "statement"
+category = "text"
+fields.VAR = { kind = "inline_value", check = "String" }
+fields.TEXT = { kind = "inline_value", check = ["Number", "String", "Boolean"] }
+
+[blocks.controls_flow_statements]
+platforms = ["calliope", "calliopev3", "microbit"]
+shape = "statement"
+category = "control"
+fields.FLOW = { kind = "dropdown", values = ["BREAK", "CONTINUE"] }
+
+[blocks.robControls_forEach]
+platforms = ["calliope", "calliopev3", "microbit"]
+shape = "statement"
+category = "control"
+fields.TYPE = { kind = "dropdown", values = ["Number", "Boolean", "String", "Colour", "Image"] }
+fields.VAR = { kind = "variable_name", default = "Element" }
+fields.LIST = { kind = "value", check = ["Array_Number", "Array_String", "Array_Boolean", "Array_Colour", "Array_Image", "Array_Connection"] }
+fields.DO = { kind = "statement" }
+
+[blocks.robActions_serial_print]
+platforms = ["calliope", "calliopev3", "microbit"]
+shape = "statement"
+category = "action"
+fields.OUT = { kind = "value", check = ["Number", "Boolean", "String", "Colour"] }
+
+[blocks.mbedActions_play_tone]
+platforms = ["calliope", "calliopev3", "microbit"]
+shape = "statement"
+category = "action"
+fields.FREQUENCE = { kind = "value", check = "Number" }
+fields.DURATION = { kind = "value", check = "Number", align = "right" }
+
+[blocks.mbedActions_display_setPixel]
+platforms = ["calliope", "calliopev3", "microbit"]
+shape = "statement"
+category = "action"
+fields.X = { kind = "value", check = "Number", align = "right" }
+fields.Y = { kind = "value", check = "Number", align = "right" }
+fields.BRIGHTNESS = { kind = "value", check = "Number", align = "right" }
+
+# What the project reader writes for a block that is not in this catalog, so
+# that a gap in a program shows. Not a block of the lab.
+[blocks.foreign_statement]
+shape = "statement"
+category = "add-on"
+fields.NAME = { kind = "text" }
+fields.DO = { kind = "statement", optional = true }
+
+[blocks.foreign_value]
+shape = "value"
+category = "add-on"
+fields.NAME = { kind = "text" }

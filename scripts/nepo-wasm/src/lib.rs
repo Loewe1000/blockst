@@ -16,6 +16,7 @@ pub mod matrix;
 pub mod measure;
 pub mod model;
 pub mod parser;
+pub mod project;
 pub mod variables;
 mod protocol;
 pub mod render;
@@ -67,6 +68,18 @@ pub extern "C" fn extract_texts_json(json_len: u32) -> i32 {
         Err(code) => return code,
     };
     match extract_texts(&input) {
+        Ok(json) => send_string(json),
+        Err(err) => send_error(err),
+    }
+}
+
+/// A program exported from the Open Roberta Lab and `{"language": …,
+/// "platform": …}`, answered with its scripts in Blockst's notation.
+#[no_mangle]
+pub extern "C" fn read_project(options_len: u32, file_len: u32) -> i32 {
+    let input = read_args((options_len + file_len) as usize);
+    let (options, file) = input.split_at(options_len as usize);
+    match project::read(options, file) {
         Ok(json) => send_string(json),
         Err(err) => send_error(err),
     }

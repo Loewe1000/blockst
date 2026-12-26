@@ -48,7 +48,7 @@ variables_get = "%VAR"
 variables_set = "set %VAR to %VALUE"
 robGlobalVariables_declare = "%MUTATOR variable %VAR : %TYPE \u2190 %VALUE"
 robMath_change = "change %VAR by %DELTA"
-robLists_create_with = "%PLUS %MINUS list : %LIST_TYPE \u2190 %N0 %ADD0 | %N1 %ADD1 | %N2 %ADD2 | %N3 %ADD3 | %N4 %ADD4 | %N5 %ADD5"
+robLists_create_with = "%PLUS %MINUS list : %LIST_TYPE \u2190 %N0 %ADD0 | %N1 %ADD1 | %N2 %ADD2 | %N3 %ADD3 | %N4 %ADD4 | %N5 %ADD5 | %N6 %ADD6 | %N7 %ADD7 | %N8 %ADD8 | %N9 %ADD9 | %N10 %ADD10 | %N11 %ADD11 | %N12 %ADD12 | %N13 %ADD13 | %N14 %ADD14 | %N15 %ADD15"
 robLists_repeat = "create list with item %LIST_TYPE %ITEM repeated %NUM times"
 robLists_length = "length of %VALUE"
 robLists_isEmpty = "%VALUE is empty"
@@ -59,7 +59,36 @@ mbedCommunication_sendBlock = "send message %TYPE %sendData | with strength %POW
 mbedCommunication_receiveBlock = "receive message %TYPE"
 mbedCommunication_setChannel = "set channel to %CONNECTION"
 
+# From the expert toolbox; MATH_*, LOGIC_TERNARY_*, TEXT_*, CONTROLS_* and PLAY_*.
+math_modulo = "remainder of %DIVIDEND ÷ %DIVISOR"
+math_single = "%OP %NUM"
+math_trig = "%OP %NUM"
+math_constant = "%CONSTANT"
+math_number_property = "%NUMBER_TO_CHECK %PROPERTY %DIVISOR"
+math_on_list = "%OP %LIST"
+math_round = "%OP %NUM"
+math_constrain = "constrain %VALUE low %LOW high %HIGH"
+math_random_float = "random fraction"
+logic_ternary = "test %IF | if true %THEN | if false %ELSE"
+robText_join = "create text with %ADD0 | %ADD1 | %ADD2 | %ADD3 | %ADD4 | %ADD5"
+robText_append = "to %VAR append text %TEXT"
+controls_flow_statements = "%FLOW"
+robControls_forEach = "for each item %TYPE %VAR in list %LIST | do %DO"
+robActions_serial_print = "show on Serial Monitor %OUT"
+mbedActions_play_tone = "play frequency Hz %FREQUENCE | duration ms %DURATION"
+mbedActions_display_setPixel = "set LED x %X | y %Y | brightness %BRIGHTNESS"
+foreign_statement = "unknown block %NAME | %DO"
+foreign_value = "unknown value %NAME"
+
 [dropdowns]
+math_single.OP = ["square root", "square", "absolute", "-", "ln", "log10", "e^", "10^"]
+math_trig.OP = ["sin", "cos", "tan", "asin", "acos", "atan"]
+math_constant.CONSTANT = ["π", "φ", "sqrt(2)", "sqrt(½)", "∞"]
+math_number_property.PROPERTY = ["is even", "is odd", "is prime", "is whole", "is positive", "is negative", "is divisible by"]
+math_on_list.OP = ["sum of list", "min of list", "max of list", "average of list", "median of list", "standard deviation of list", "random item of list"]
+math_round.OP = ["round", "round up", "round down"]
+controls_flow_statements.FLOW = ["break out of loop", "continue with next iteration of loop"]
+robControls_forEach.TYPE = ["Number", "Boolean", "String", "Colour", "Image"]
 mbedActions_display_text.TYPE = ["text", "character"]
 mbedActions_display_image.TYPE = ["image", "animation"]
 robSensors_key_getSample.PORT = ["A", "B", "A+B"]
@@ -67,8 +96,10 @@ logic_boolean.BOOL = ["true", "false"]
 logic_compare.OP = ["=", "≠", "<", "≤", ">", "≥"]
 logic_operation.OP = ["and", "or"]
 math_arithmetic.OP = ["+", "-", "×", "÷", "^"]
-mbedActions_play_note.DURATION = ["whole note", "half note", "quarter note", "eighth note"]
-mbedActions_play_note.NOTE = ["C4", "D4", "E4", "F4", "G4", "A4", "B4"]
+mbedActions_play_note.DURATION = ["whole note", "half note", "quarter note", "eighth note", "sixteenth note"]
+mbedActions_play_note.NOTE = [
+  "C4", "D4", "E4", "F4", "G4", "A4", "B4", "C3", "C#3", "D3", "D#3", "E3", "F3", "F#3", "G3", "G#3", "A3", "A#3", "B3", "C#4", "D#4", "F#4", "G#4", "A#4", "C5", "C#5", "D5", "D#5", "E5", "F5", "F#5", "G5", "G#5", "A5", "A#5", "B5", "C6", "C#6", "D6", "D#6", "E6", "F6", "F#6", "G6", "G#6", "A6", "A#6", "B6",
+]
 robSensors_pintouch_getSample.PORT = ["0", "1", "2", "3"]
 robSensors_gesture_getSample.MODE = ["upright", "upside down", "face down", "face up", "shaken", "freefall"]
 robSensors_compass_getSample.MODE = ["angle"]
@@ -96,7 +127,9 @@ robSensors_colourtcs3472_getSample.PORT = ["C"]
 mbedCommunication_sendBlock.TYPE = ["Number", "Boolean", "String"]
 mbedCommunication_sendBlock.POWER = ["0", "1", "2", "3", "4", "5", "6", "7"]
 mbedCommunication_receiveBlock.TYPE = ["Number", "Boolean", "String"]
-mbedImage_get_image.IMAGE = ["Heart", "Smile", "Stick figure", "Giraffe", "Umbrella"]
+mbedImage_get_image.IMAGE = [
+  "Heart", "Smile", "Stick figure", "Giraffe", "Umbrella", "small heart", "happy", "confused", "angry", "asleep", "surprised", "silly", "fabulous", "meh!", "yes", "no", "triangle", "triangle left", "chessboard", "diamond", "small diamond", "square", "small square", "rabbit", "cow", "music crotchet", "music quaver", "music quavers", "pitchfork", "xmas", "pacman", "target", "T-shirt", "rollerskate", "duck", "house", "tortoise", "butterfly", "ghost", "sword", "skull", "snake", "sad",
+]
 controls_whileUntil.MODE = ["until", "while"]
 robGlobalVariables_declare.TYPE = [
   "Number", "Boolean", "String", "Colour", "Image",
@@ -118,7 +151,7 @@ actions_rgbLed_hidden_on_calliope = ["turn RGB LED on %COLOUR"]
 robSensors_key_getSample = ["key %PORT pressed?"]
 variables_set = ["write %VAR %VALUE"]
 robLists_create_with = [
-  "list : %LIST_TYPE <- %N0 %ADD0 | %N1 %ADD1 | %N2 %ADD2 | %N3 %ADD3 | %N4 %ADD4 | %N5 %ADD5",
+  "list : %LIST_TYPE <- %N0 %ADD0 | %N1 %ADD1 | %N2 %ADD2 | %N3 %ADD3 | %N4 %ADD4 | %N5 %ADD5 | %N6 %ADD6 | %N7 %ADD7 | %N8 %ADD8 | %N9 %ADD9 | %N10 %ADD10 | %N11 %ADD11 | %N12 %ADD12 | %N13 %ADD13 | %N14 %ADD14 | %N15 %ADD15",
 ]
 robGlobalVariables_declare = [
   "variable %VAR : %TYPE = %VALUE",

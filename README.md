@@ -773,6 +773,27 @@ with the Calliope mini profile. MakeCode's labels are measured and drawn in
 a monospace face (Menlo, Consolas or DejaVu Sans Mono, whichever is
 installed); `set-blockst(font: …)` picks another.
 
+Functions and arrays are written as the editor words them: `Funktion tuWas
+(zahl)` … `ende`, `Aufruf tuWas (5)`, `(Array von (1) (2) (3))`. A block from an
+extension takes a category and, if it has a mouth, a shape: `wenn Alarm (1)
+::extension hat` opens an event, `::extension c-block` a block with a mouth.
+
+### Saved MakeCode projects
+
+`makecode-project()` reads the file the editor saves, `.hex` or `.mkcd`, and
+gives its blocks as text, one text per stack:
+
+```typst no-run
+#let p = makecode-project(read("projekt.hex", encoding: none))
+#for s in p.scripts { makecode(s, profile: p.profile) }
+```
+
+`p.profile` is taken from the project (micro:bit or Calliope mini), `p.name` is
+its name and `p.unknown` lists the ids of extension blocks, whose words the file
+does not hold. The bare XML of a `main.blocks` works as well. The menus are
+known in German and English; other languages show the English entries. A project
+without blocks, written in JavaScript or Python, is an error.
+
 ## NEPO (Open Roberta)
 
 `nepo()` draws the blocks of Open Roberta Lab for the Calliope mini and the
@@ -801,6 +822,20 @@ the logic, loop, radio and sensor blocks of the lab's expert toolbox —
 [examples/nepo](examples/nepo/README.md) holds the programme collection, a
 sheet of every block added after 0.4.0, and the comparison against Open
 Roberta's own drawings.
+
+### Open Roberta programs
+
+`nepo-project()` reads the `.xml` the lab exports:
+
+```typst no-run
+#let p = nepo-project(read("programm.xml"))
+#for s in p.scripts { nepo(s, platform: p.platform) }
+```
+
+Blocks Blockst does not have yet (functions, motors, pins, …) become a grey
+"Unbekannter Block" with their id, and `p.unknown` lists them. A menu "gib
+gedrückt Taste A" is written as the sensor's own block, "Taste A gedrückt?". In
+the notation, `()` is a socket left empty.
 
 ## Scratch block catalog
 

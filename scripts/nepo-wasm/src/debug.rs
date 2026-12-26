@@ -125,3 +125,25 @@ fn describe_field(field: &SegmentSpec) -> Field {
         _ => Field::Other,
     }
 }
+
+/// The ids of all blocks in reading order, for tests that compare a program
+/// with its text.
+pub fn ids(scripts: &[Vec<BlockSpec>]) -> Vec<String> {
+    fn walk(block: &BlockSpec, out: &mut Vec<String>) {
+        out.push(block.id.clone());
+        for row in &block.rows {
+            for field in &row.fields {
+                match field {
+                    SegmentSpec::Block { block } => walk(block, out),
+                    SegmentSpec::InlineValue { value: Some(block), .. } => walk(block, out),
+                    _ => {}
+                }
+            }
+            row.value.iter().for_each(|block| walk(block, out));
+            row.body.iter().for_each(|block| walk(block, out));
+        }
+    }
+    let mut out = Vec::new();
+    scripts.iter().flatten().for_each(|block| walk(block, &mut out));
+    out
+}

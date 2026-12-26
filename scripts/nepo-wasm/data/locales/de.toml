@@ -70,7 +70,7 @@ robGlobalVariables_declare = "%MUTATOR Variable %VAR : %TYPE \u2190 %VALUE"
 # MATH_CHANGE_TITLE
 robMath_change = "erhöhe %VAR um %DELTA"
 # LISTS_CREATE_TITLE, then one right-aligned index label per further item.
-robLists_create_with = "%PLUS %MINUS Liste : %LIST_TYPE \u2190 %N0 %ADD0 | %N1 %ADD1 | %N2 %ADD2 | %N3 %ADD3 | %N4 %ADD4 | %N5 %ADD5"
+robLists_create_with = "%PLUS %MINUS Liste : %LIST_TYPE \u2190 %N0 %ADD0 | %N1 %ADD1 | %N2 %ADD2 | %N3 %ADD3 | %N4 %ADD4 | %N5 %ADD5 | %N6 %ADD6 | %N7 %ADD7 | %N8 %ADD8 | %N9 %ADD9 | %N10 %ADD10 | %N11 %ADD11 | %N12 %ADD12 | %N13 %ADD13 | %N14 %ADD14 | %N15 %ADD15"
 # LISTS_REPEAT_TITLE, split at its two placeholders.
 robLists_repeat = "Erzeuge Liste mit Element %LIST_TYPE %ITEM wiederhole es %NUM mal"
 # LISTS_LENGTH_TITLE
@@ -89,7 +89,36 @@ mbedCommunication_receiveBlock = "Empfange Nachricht %TYPE"
 # CONNECTION_SET_CHANNEL
 mbedCommunication_setChannel = "setze Kanal auf %CONNECTION"
 
+# From the expert toolbox; MATH_*, LOGIC_TERNARY_*, TEXT_*, CONTROLS_* and PLAY_*.
+math_modulo = "Rest von %DIVIDEND ÷ %DIVISOR"
+math_single = "%OP %NUM"
+math_trig = "%OP %NUM"
+math_constant = "%CONSTANT"
+math_number_property = "%NUMBER_TO_CHECK %PROPERTY %DIVISOR"
+math_on_list = "%OP %LIST"
+math_round = "%OP %NUM"
+math_constrain = "begrenze %VALUE von %LOW bis %HIGH"
+math_random_float = "Zufallszahl (0.0 -1.0)"
+logic_ternary = "teste %IF | wenn wahr %THEN | wenn falsch %ELSE"
+robText_join = "Erstelle Text aus %ADD0 | %ADD1 | %ADD2 | %ADD3 | %ADD4 | %ADD5"
+robText_append = "An %VAR Text anhängen %TEXT"
+controls_flow_statements = "%FLOW"
+robControls_forEach = "Für Wert %TYPE %VAR aus der Liste %LIST | mache %DO"
+robActions_serial_print = "Zeige auf Serial Monitor %OUT"
+mbedActions_play_tone = "Spiele Frequenz Hz %FREQUENCE | Dauer ms %DURATION"
+mbedActions_display_setPixel = "Setze LED x %X | y %Y | Helligkeit %BRIGHTNESS"
+foreign_statement = "Unbekannter Block %NAME | %DO"
+foreign_value = "unbekannter Wert %NAME"
+
 [dropdowns]
+math_single.OP = ["Quadratwurzel", "Quadrat", "Absolutwert", "-", "ln", "log10", "e^", "10^"]
+math_trig.OP = ["sin", "cos", "tan", "asin", "acos", "atan"]
+math_constant.CONSTANT = ["π", "φ", "sqrt(2)", "sqrt(½)", "∞"]
+math_number_property.PROPERTY = ["ist gerade", "ist ungerade", "ist eine Primzahl", "ist eine ganze Zahl", "ist positiv", "ist negativ", "ist teilbar durch"]
+math_on_list.OP = ["Summe einer Liste", "Minimalwert einer Liste", "Maximalwert einer Liste", "Mittelwert einer Liste", "Median einer Liste", "Standardabweichung einer Liste", "Zufallswert einer Liste"]
+math_round.OP = ["runden", "aufrunden", "abrunden"]
+controls_flow_statements.FLOW = ["Die Schleife abbrechen", "mit der nächsten Iteration der Schleife fortfahren"]
+robControls_forEach.TYPE = ["Zahl", "logischer Wert", "Zeichenkette", "Farbe", "Bild"]
 mbedActions_display_text.TYPE = ["Text", "Zeichen"]
 mbedActions_display_image.TYPE = ["Bild", "Animation"]
 robSensors_key_getSample.PORT = ["A", "B", "A+B"]
@@ -97,8 +126,10 @@ logic_boolean.BOOL = ["wahr", "falsch"]
 logic_compare.OP = ["=", "≠", "<", "≤", ">", "≥"]
 logic_operation.OP = ["und", "oder"]
 math_arithmetic.OP = ["+", "-", "×", "÷", "^"]
-mbedActions_play_note.DURATION = ["ganze Note", "halbe Note", "Viertelnote", "Achtelnote"]
-mbedActions_play_note.NOTE = ["C4", "D4", "E4", "F4", "G4", "A4", "H4"]
+mbedActions_play_note.DURATION = ["ganze Note", "halbe Note", "Viertelnote", "Achtelnote", "Sechzehntelnote"]
+mbedActions_play_note.NOTE = [
+  "C4", "D4", "E4", "F4", "G4", "A4", "H4", "C3", "C#3", "D3", "D#3", "E3", "F3", "F#3", "G3", "G#3", "A3", "A#3", "H3", "C#4", "D#4", "F#4", "G#4", "A#4", "C5", "C#5", "D5", "D#5", "E5", "F5", "F#5", "G5", "G#5", "A5", "A#5", "H5", "C6", "C#6", "D6", "D#6", "E6", "F6", "F#6", "G6", "G#6", "A6", "A#6", "H6",
+]
 robSensors_pintouch_getSample.PORT = ["0", "1", "2", "3"]
 robSensors_gesture_getSample.MODE = ["aufrecht", "kopfüber", "auf der Vorderseite", "auf der Rückseite", "geschüttelt", "frei fallend"]
 robSensors_compass_getSample.MODE = ["Winkel"]
@@ -132,7 +163,9 @@ robSensors_colourtcs3472_getSample.PORT = ["F"]
 mbedCommunication_sendBlock.TYPE = ["Zahl", "logischer Wert", "Zeichenkette"]
 mbedCommunication_sendBlock.POWER = ["0", "1", "2", "3", "4", "5", "6", "7"]
 mbedCommunication_receiveBlock.TYPE = ["Zahl", "logischer Wert", "Zeichenkette"]
-mbedImage_get_image.IMAGE = ["Herz", "Lächeln", "Strichmännchen", "Giraffe", "Regenschirm"]
+mbedImage_get_image.IMAGE = [
+  "Herz", "Lächeln", "Strichmännchen", "Giraffe", "Regenschirm", "kleines Herz", "glücklich", "verwirrt", "böse", "schlafend", "überrascht", "verrückt", "toll", "egal!", "ja", "nein", "Dreieck", "Dreieck links", "Schachbrett", "Diamant", "kleiner Diamant", "Quadrat", "kleines Quadrat", "Kaninchen", "Kuh", "music crotchet", "music quaver", "music quavers", "Mistgabel", "Weihnachtsbaum", "Pacman", "Zielscheibe", "T-shirt", "Rollschuh", "Ente", "haus", "Schildkröte", "Schmetterling", "Geist", "Schwert", "Schädel", "Schnecke", "traurig",
+]
 controls_whileUntil.MODE = ["bis", "solange"]
 # Blockly.TYPE_DROPDOWN('calliope') — the order is the one blocks.toml pairs
 # its type ids with, so the two lists must stay in step.
@@ -167,8 +200,8 @@ robGlobalVariables_declare = [
 ]
 robMath_change = ["Erhöhe %VAR um %DELTA", "Ändere %VAR um %DELTA"]
 robLists_create_with = [
-  "Liste : %LIST_TYPE <- %N0 %ADD0 | %N1 %ADD1 | %N2 %ADD2 | %N3 %ADD3 | %N4 %ADD4 | %N5 %ADD5",
-  "Liste %LIST_TYPE mit %N0 %ADD0 | %N1 %ADD1 | %N2 %ADD2 | %N3 %ADD3 | %N4 %ADD4 | %N5 %ADD5",
+  "Liste : %LIST_TYPE <- %N0 %ADD0 | %N1 %ADD1 | %N2 %ADD2 | %N3 %ADD3 | %N4 %ADD4 | %N5 %ADD5 | %N6 %ADD6 | %N7 %ADD7 | %N8 %ADD8 | %N9 %ADD9 | %N10 %ADD10 | %N11 %ADD11 | %N12 %ADD12 | %N13 %ADD13 | %N14 %ADD14 | %N15 %ADD15",
+  "Liste %LIST_TYPE mit %N0 %ADD0 | %N1 %ADD1 | %N2 %ADD2 | %N3 %ADD3 | %N4 %ADD4 | %N5 %ADD5 | %N6 %ADD6 | %N7 %ADD7 | %N8 %ADD8 | %N9 %ADD9 | %N10 %ADD10 | %N11 %ADD11 | %N12 %ADD12 | %N13 %ADD13 | %N14 %ADD14 | %N15 %ADD15",
 ]
 robLists_getIndex = ["von der Liste %VALUE %MODE %WHERE"]
 robLists_setIndex = ["von der Liste %LIST %MODE %WHERE ein %TO"]
