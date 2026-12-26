@@ -10,3 +10,5 @@ crate-type = ["cdylib", "rlib"]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"
+roxmltree = { version = "0.20", default-features = false, features = ["std"] }
+lzma-rs = { version = "0.3", default-features = false }

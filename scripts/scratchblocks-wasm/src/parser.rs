@@ -722,6 +722,13 @@ fn to_render_block(block: ParsedBlock) -> BlockSpec {
 /// block ("die Schleife abbrechen") is at home and gets no warning sign.
 fn to_render_block_in(block: ParsedBlock, in_loop: bool) -> BlockSpec {
     let has_else_body = block.has_else;
+    let mut slots = data().block_def(&block.language, &block.id).map(|def| def.slots.clone()).unwrap_or_default();
+    // An input without a definition is a socket in MakeCode, so a number in it
+    // is a white pill and not a field.
+    let inputs = block.children.iter().filter(|child| matches!(child, Child::Input(_))).count();
+    if block.language.starts_with("makecode") && slots.len() < inputs {
+        slots.resize(inputs, "value".to_string());
+    }
     let is_loop = matches!(block.id.as_str(), "controls_repeat_ext" | "controls_repeat" | "controls_whileUntil" | "controls_for" | "controls_forEach");
     let icon = data()
         .block_def(&block.language, &block.id)
@@ -824,7 +831,7 @@ fn to_render_block_in(block: ParsedBlock, in_loop: bool) -> BlockSpec {
         line_number: block.line_number,
         source_line: block.source_line,
         mouth: data().block_def(&block.language, &block.id).and_then(|def| def.mouth.clone()),
-        slots: data().block_def(&block.language, &block.id).map(|def| def.slots.clone()).unwrap_or_default(),
+        slots,
         inline: data().block_def(&block.language, &block.id).and_then(|def| def.inline),
         icon,
         segments,
@@ -892,6 +899,26 @@ fn extract_line_label(children: &mut Vec<Child>) -> Result<Option<String>, Strin
 
     children.pop();
     Ok(Some(raw))
+}
+
+/// The shape word behind a category, for blocks whose words are not known here:
+/// `::radio hat` opens an event block, `::loops c-block` a block with a mouth.
+fn extract_shape_suffix(children: &mut Vec<Child>, makecode: bool) -> Option<&'static str> {
+    let [.., Child::Label(category), Child::Label(shape)] = children.as_slice() else {
+        return None;
+    };
+    if !category.starts_with("::") {
+        return None;
+    }
+    let shape = match shape.as_str() {
+        "hat" if makecode => "c-block hat",
+        "hat" => "hat",
+        "c-block" => "c-block",
+        "cap" => "cap",
+        _ => return None,
+    };
+    children.pop();
+    Some(shape)
 }
 
 fn extract_category_suffix(children: &mut Vec<Child>) -> Result<Option<String>, String> {
@@ -1154,6 +1181,7 @@ impl<'a> Parser<'a> {
             return Ok(None);
         }
         let line_label = extract_line_label(&mut children)?;
+        let forced_shape = extract_shape_suffix(&mut children, self.is_makecode());
         let forced_category = extract_category_suffix(&mut children)?;
         if children.is_empty() {
             if let Some(category) = forced_category {
@@ -1165,7 +1193,10 @@ impl<'a> Parser<'a> {
             return Ok(None);
         }
         if let Some(category) = forced_category {
-            let mut block = self.paint_forced_category(children, &category)?;
+            let mut block = self.paint_forced_category(children, &category, "stack")?;
+            if let Some(shape) = forced_shape {
+                block.shape = shape.to_string();
+            }
             block.line_label = line_label;
             let shape = block.shape.clone();
             return Ok(Some(LineBlock { shape, block }));
@@ -1271,12 +1302,12 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn paint_forced_category(&self, content_children: Vec<Child>, normalized: &str) -> Result<ParsedBlock, String> {
+    fn paint_forced_category(&self, content_children: Vec<Child>, normalized: &str, fallback_shape: &str) -> Result<ParsedBlock, String> {
         if content_children.is_empty() {
             return self.paint_category_default(normalized);
         }
 
-        if let Some((matched_id, lang_idx)) = self.match_block_candidate(&content_children, Some(normalized), "") {
+        if let Some((matched_id, lang_idx)) = self.match_block_candidate(&content_children, Some(normalized), fallback_shape) {
             let language = self.languages[lang_idx];
             let block_def = data().block_def(&language.code, &matched_id).expect("matched block has a definition");
             let spec = language
@@ -1304,7 +1335,7 @@ impl<'a> Parser<'a> {
         Ok(ParsedBlock {
             id: "unrecognized".to_string(),
             selector: String::new(),
-            shape: "stack".to_string(),
+            shape: fallback_shape.to_string(),
             category: normalized.to_string(),
             language: self.languages[0].code.clone(),
             children: content_children,
@@ -1410,9 +1441,15 @@ impl<'a> Parser<'a> {
 
     fn parse_reporter(&mut self) -> Result<Child, String> {
         self.expect('(')?;
-        let inner = self.parse_parts(Some(')'))?;
+        let mut inner = self.parse_parts(Some(')'))?;
         if self.peek() == Some(')') {
             self.next();
+        }
+        if inner.len() > 1 {
+            if let Some(category) = extract_category_suffix(&mut inner)? {
+                let block = self.paint_forced_category(inner, &category, "reporter")?;
+                return Ok(Child::Input(InputNode { shape: "reporter".to_string(), value: String::new(), nested: Some(Box::new(block)) }));
+            }
         }
         if inner.is_empty() {
             return Ok(Child::Input(InputNode { shape: "number".to_string(), value: String::new(), nested: None }));
@@ -1527,6 +1564,39 @@ impl<'a> Parser<'a> {
         Ok(Child::Input(InputNode { shape: "boolean".to_string(), value: String::new(), nested: Some(Box::new(nested_block)) }))
     }
 
+    fn is_makecode(&self) -> bool {
+        self.languages[0].code.starts_with("makecode")
+    }
+
+    /// MakeCode's blocks that carry names or any number of parts, which no
+    /// fixed wording covers: a function, its call, an array, a longer join.
+    fn makecode_grammar(&self, shape: &str, children: &[Child]) -> Option<(&'static str, &'static str, &'static str)> {
+        if !self.is_makecode() {
+            return None;
+        }
+        let word = |n: usize| match children.get(n) {
+            Some(Child::Label(word)) => word.to_lowercase(),
+            _ => String::new(),
+        };
+        let spec = |id: &str| wording(&self.languages[0].code, id).map_or(String::new(), |(spec, _)| spec.split('%').next().unwrap_or("").trim().to_lowercase());
+        let (first, second) = (word(0), word(1));
+        let slots = children.iter().filter(|child| matches!(child, Child::Input(_))).count();
+        if second.is_empty() && first != spec("text_join") {
+            return None;
+        }
+        if shape == "stack" && (first == "function" || first == spec("procedures_defnoreturn")) {
+            Some(("function_definition", "c-block hat", "functions"))
+        } else if matches!(first.as_str(), "aufruf" | "call") {
+            Some(if shape == "stack" { ("function_call", "stack", "functions") } else { ("function_call_output", "reporter", "functions") })
+        } else if shape == "reporter" && matches!((first.as_str(), second.as_str()), ("array", "von" | "of")) {
+            Some(("lists_create_with", "reporter", "arrays"))
+        } else if shape == "reporter" && first == spec("text_join") && slots > 2 {
+            Some(("text_join", "reporter", "text"))
+        } else {
+            None
+        }
+    }
+
     fn paint_block(&self, fallback_shape: &str, children: Vec<Child>) -> Result<ParsedBlock, String> {
         if let Some((matched_id, lang_idx)) = self.match_block_candidate(&children, None, fallback_shape) {
             let language = self.languages[lang_idx];
@@ -1543,6 +1613,23 @@ impl<'a> Parser<'a> {
                     false,  // has_loop_arrow (not used by canonical_children)
                     children,
                 ),
+                body: Vec::new(),
+                else_ifs: Vec::new(),
+                else_body: Vec::new(),
+                has_else: false,
+                line_number: None,
+                source_line: None,
+                line_label: None,
+            });
+        }
+        if let Some((id, shape, category)) = self.makecode_grammar(fallback_shape, &children) {
+            return Ok(ParsedBlock {
+                id: id.to_string(),
+                selector: String::new(),
+                shape: shape.to_string(),
+                category: category.to_string(),
+                language: self.languages[0].code.clone(),
+                children,
                 body: Vec::new(),
                 else_ifs: Vec::new(),
                 else_body: Vec::new(),
@@ -1719,6 +1806,49 @@ fn tokenize_spec(spec: &str) -> Vec<String> {
 }
 
 /// `%1` or `%m.sprite`, but not a lone percent sign or Japanese "%にする".
+/// The ids of all blocks in a text, for tests that compare it with its source.
+#[cfg(test)]
+pub(crate) fn block_ids(code: &str, language: &str) -> Result<Vec<String>, String> {
+    fn walk(block: &ParsedBlock, out: &mut Vec<String>) {
+        out.push(block.id.clone());
+        for child in &block.children {
+            if let Child::Input(InputNode { nested: Some(inner), .. }) = child { walk(inner, out); }
+        }
+        let arms = block.else_ifs.iter().flat_map(|arm| arm.body.iter());
+        for inner in block.body.iter().chain(arms).chain(&block.else_body) { walk(inner, out); }
+        for arm in &block.else_ifs {
+            for child in &arm.children {
+                if let Child::Input(InputNode { nested: Some(inner), .. }) = child { walk(inner, out); }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for script in parse_internal(code, language, false)? {
+        for block in &script { walk(block, &mut out); }
+    }
+    Ok(out)
+}
+
+/// The wording and the shape of a block in a locale or the ones it inherits from.
+pub(crate) fn wording(locale: &str, id: &str) -> Option<(&'static str, &'static str)> {
+    lookup(locale, id).map(|(spec, def)| (spec, def.map_or("", |def| def.shape.as_str())))
+}
+
+pub(crate) fn category(locale: &str, id: &str) -> Option<&'static str> {
+    lookup(locale, id)?.1.map(|def| def.category.as_str())
+}
+
+fn lookup(locale: &str, id: &str) -> Option<(&'static str, Option<&'static BlockDef>)> {
+    let mut code = locale;
+    loop {
+        let runtime = data().languages.get(code)?;
+        if let Some(spec) = runtime.native_specs.get(id) {
+            return Some((spec, data().block_def(code, id)));
+        }
+        code = runtime.inherits.as_deref()?;
+    }
+}
+
 fn is_placeholder(token: &str) -> bool {
     token.strip_prefix('%').map_or(false, |rest| rest.starts_with(|c: char| c.is_ascii_alphanumeric()))
 }

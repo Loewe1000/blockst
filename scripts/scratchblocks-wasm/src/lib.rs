@@ -5,6 +5,7 @@ mod geometry;
 mod measure;
 mod model;
 mod generated;
+mod makecode_project;
 mod parser;
 mod protocol;
 mod render;
@@ -30,6 +31,18 @@ pub extern "C" fn render_json(json_len: u32) -> i32 {
     };
 
     send_string(render_document(&document))
+}
+
+/// A saved MakeCode project and `{"language": …, "target": …}`, answered with
+/// its scripts in Blockst's notation.
+#[no_mangle]
+pub extern "C" fn read_makecode(options_len: u32, file_len: u32) -> i32 {
+    let input = read_args((options_len + file_len) as usize);
+    let (options, file) = input.split_at(options_len as usize);
+    match makecode_project::read(options, file) {
+        Ok(result) => send_string(result),
+        Err(err) => send_error(format!("scratchblocks-wasm: {err}")),
+    }
 }
 
 #[no_mangle]
