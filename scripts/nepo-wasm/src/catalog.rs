@@ -41,6 +41,10 @@ pub struct BlockDef {
     pub connection: Option<String>,
     #[serde(default)]
     pub fields: HashMap<String, FieldDef>,
+    /// A dropdown and the option of it that makes this value block a
+    /// statement.
+    #[serde(default)]
+    pub statement_for: Option<(String, usize)>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -75,6 +79,13 @@ pub struct FieldDef {
     /// Without it the label is the locale's first entry.
     #[serde(default)]
     pub label_from: Option<String>,
+    /// For an `inline_value`: the dropdown that decides whether the socket is
+    /// there at all, and the options without it. `updateAt_` removes the index
+    /// of a list block when "first" or "last" is chosen.
+    #[serde(default)]
+    pub absent_from: Option<String>,
+    #[serde(default)]
+    pub absent_for: Vec<usize>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -260,6 +271,17 @@ fn selected_label(
         Some(Binding::Dropdown(text)) => text.clone(),
         _ => default_option(id, field, language),
     }
+}
+
+/// Which option of a dropdown that is.
+fn selected_index(
+    id: &str,
+    field: &str,
+    language: &Language,
+    bindings: &HashMap<String, Binding>,
+) -> Option<usize> {
+    let label = selected_label(id, field, language, bindings);
+    language.dropdown_options(id, field).iter().position(|option| *option == label)
 }
 
 /// What a dropdown shows when the source did not choose: the catalog's
@@ -527,6 +549,14 @@ pub fn build_block(
                             fields.push(SegmentSpec::Image { value: selected });
                         }
                         "inline_value" => {
+                            let absent = !bindings.contains_key(name)
+                                && field.absent_from.as_deref().is_some_and(|source| {
+                                    selected_index(id, source, language, bindings)
+                                        .is_some_and(|index| field.absent_for.contains(&index))
+                                });
+                            if absent {
+                                continue;
+                            }
                             let value = match bindings.get(name) {
                                 Some(Binding::Value(block)) => Some(Box::new(block.clone())),
                                 _ => None,
@@ -587,7 +617,14 @@ pub fn build_block(
     Ok(BlockSpec {
         dialect: Some("nepo".to_string()),
         id: id.to_string(),
-        shape: def.shape.clone(),
+        // "remove" reports nothing: `setStatement_` turns the block into a
+        // statement.
+        shape: match def.statement_for.as_ref() {
+            Some((source, index)) if selected_index(id, source, language, bindings) == Some(*index) => {
+                "statement".to_string()
+            }
+            _ => def.shape.clone(),
+        },
         category: def.category.clone(),
         check: match def.check_from.as_deref().and_then(|from| selected.get(from)) {
             Some(value) => vec![format!(

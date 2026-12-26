@@ -8,9 +8,9 @@ front end and nothing below it.
 Status: static renderer with a growing core set from the Calliope mini and
 micro:bit beginner toolboxes, plus the variable and list blocks that go with
 them. No execution or simulation. Mutator icons are drawn where Open Roberta
-draws them, and the two mutations that change what a program *says* — the
-Start block's variable declarations and a list's items — are rendered; the
-remaining mutator branches (a second `wenn` condition, `sonst wenn`) are not.
+draws them, and the mutations that change what a program *says* — the Start
+block's variable declarations, a list's items and the `sonst wenn` arms of a
+condition — are rendered.
 
 ## Blocks
 

@@ -15,7 +15,7 @@
 //! mouth closes — but accepted, because teaching material tends to write it.
 
 use crate::catalog::{self, Binding, Language, Pattern, Token};
-use crate::model::{BlockSpec, DocumentSpec, ScriptSpec};
+use crate::model::{BlockSpec, DocumentSpec, RowSpec, ScriptSpec, SegmentSpec};
 use crate::render::render_document;
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -182,6 +182,13 @@ fn parse_stack(
             filled = 1;
         }
 
+        // `sonst wenn` adds a condition and a mouth above the else mouth.
+        let arms = if id == "robControls_if" {
+            else_if_arms(lines, index, line.indent, language, platform)?
+        } else {
+            Vec::new()
+        };
+
         // `robControls_if` and `robControls_ifElse` share the same header
         // (`wenn %IF0`). The otherwise optional `sonst` line disambiguates
         // them only after the first mouth has been read. Upgrade the base if
@@ -222,11 +229,69 @@ fn parse_stack(
             filled += 1;
         }
 
-        blocks.push(catalog::build_block(&id, language, &bindings)?);
+        let mut block = catalog::build_block(&id, language, &bindings)?;
+        // Behind the first condition and its mouth.
+        if !arms.is_empty() {
+            block.rows.splice(2..2, arms);
+        }
+        blocks.push(block);
         blocks.extend(continuation);
     }
 
     Ok(blocks)
+}
+
+/// The rows of every `sonst wenn` that follows an if: a condition and a mouth
+/// each, as `domToMutation` of `robControls_if` appends them. Open Roberta
+/// words the label as its else label followed by its if label, so a locale
+/// needs no entry of its own.
+fn else_if_arms(
+    lines: &[Line],
+    index: &mut usize,
+    indent: usize,
+    language: &Language,
+    platform: &str,
+) -> Result<Vec<RowSpec>, String> {
+    let mut rows = Vec::new();
+    let Some(label) = statement_fields_of("robControls_ifElse", language)
+        .get(1)
+        .and_then(|(_, label)| label.clone())
+    else {
+        return Ok(rows);
+    };
+    while let Some(line) = lines.get(*index).filter(|line| line.indent == indent) {
+        let Some(rest) = line
+            .text
+            .get(..label.len())
+            .filter(|start| start.to_lowercase() == label.to_lowercase())
+            .map(|_| &line.text[label.len()..])
+            .filter(|rest| rest.starts_with(char::is_whitespace))
+        else {
+            break;
+        };
+        let Some((id, mut bindings)) = match_line(rest.trim(), language, platform)
+            .filter(|(id, _)| id == "robControls_if")
+        else {
+            break;
+        };
+        *index += 1;
+        if let Some(inner) = indented_after(lines, *index, indent) {
+            let body = parse_stack(lines, index, inner, language, platform)?;
+            bindings.insert("DO0".to_string(), Binding::Statement(body));
+        }
+        let mut arm = catalog::build_block(&id, language, &bindings)?.rows;
+        if let Some(head) = arm.first_mut() {
+            head.fields.retain(|field| !matches!(field, SegmentSpec::Icon { .. }));
+            for field in &mut head.fields {
+                if let SegmentSpec::Text { value, .. } = field {
+                    *value = format!("{label} {value}");
+                    break;
+                }
+            }
+        }
+        rows.append(&mut arm);
+    }
+    Ok(rows)
 }
 
 /// The connection name a mouth insists on, if it has one.

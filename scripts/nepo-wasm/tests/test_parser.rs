@@ -705,3 +705,43 @@ fn the_new_blocks_speak_english_too() {
     // The counter is a Number, so the untyped send picks "Number".
     assert_eq!(labels(send)[1], "Number");
 }
+
+#[test]
+fn sonst_wenn_appends_a_condition_and_a_mouth() {
+    let script = blocks("wenn Taste A gedrückt?\n  Zeige Text \"A\"\nsonst wenn Taste B gedrückt?\n  Zeige Text \"B\"\nsonst wenn wahr\nsonst\n  Lösche Bildschirm\nEnde\nZeige Text \"C\"");
+    assert_eq!(script.len(), 2);
+    let rows = script[0]["rows"].as_array().expect("rows");
+    let kinds: Vec<_> = rows.iter().map(|row| row["kind"].as_str().unwrap()).collect();
+    assert_eq!(kinds, ["value", "statement", "value", "statement", "value", "statement", "statement"]);
+    assert_eq!(rows[2]["fields"][0]["value"], "sonst wenn");
+    assert_eq!(rows[2]["value"]["id"], "robSensors_key_getSample");
+    assert_eq!(rows[3]["body"][0]["id"], "mbedActions_display_text");
+    assert_eq!(rows[6]["body"][0]["id"], "mbedActions_display_clear");
+}
+
+#[test]
+fn sonst_wenn_works_without_a_sonst_and_in_english() {
+    let script = parse_on("if true\n  clear display\nelse if false\n  clear display", "en", "calliope");
+    let script = script.expect("parses");
+    assert_eq!(script[0][0]["id"], "robControls_if", "{script}");
+    assert_eq!(script[0][0]["rows"][2]["fields"][0]["value"], "else if", "{script}");
+}
+
+#[test]
+fn the_first_and_the_last_element_need_no_index() {
+    let script = blocks(
+        "Start\n  Variable L : Liste Zahl\n  Variable n : Zahl\nvon der Liste L füge letztes ein 16\nvon der Liste L setze #tes 1 ein 8\nSetze n auf von der Liste L nimm erstes",
+    );
+    let sockets = |block: &Value| block["rows"].as_array().unwrap().iter()
+        .flat_map(|row| row["fields"].as_array().unwrap())
+        .filter(|field| field["kind"] == "inline_value").count();
+    assert_eq!(sockets(&script[1]), 2);
+    assert_eq!(sockets(&script[2]), 3);
+    assert_eq!(sockets(&script[3]["rows"][0]["value"]), 1);
+}
+
+#[test]
+fn removing_a_list_element_is_a_statement() {
+    let script = blocks("Start\n  Variable L : Liste Zahl\nvon der Liste L entferne letztes\nLösche Bildschirm");
+    assert_eq!(script[1]["shape"], "statement");
+}

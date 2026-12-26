@@ -560,13 +560,14 @@ fields.FIND = { kind = "inline_value" }
 [blocks.robLists_getIndex]
 platforms = ["calliope", "calliopev3", "microbit"]
 shape = "value"
+statement_for = ["MODE", 2]
 category = "list"
 fields.VALUE = { kind = "inline_value", check = [
   "Array_Number", "Array_String", "Array_Boolean", "Array_Colour", "Array_Connection", "Array_Image",
 ] }
 fields.MODE = { kind = "dropdown" }
 fields.WHERE = { kind = "dropdown" }
-fields.AT = { kind = "inline_value", check = "Number" }
+fields.AT = { kind = "inline_value", check = "Number", absent_from = "WHERE", absent_for = [2, 3] }
 
 [blocks.robLists_setIndex]
 platforms = ["calliope", "calliopev3", "microbit"]
@@ -577,7 +578,7 @@ fields.LIST = { kind = "inline_value", check = [
 ] }
 fields.MODE = { kind = "dropdown" }
 fields.WHERE = { kind = "dropdown" }
-fields.AT = { kind = "inline_value", check = "Number" }
+fields.AT = { kind = "inline_value", check = "Number", absent_from = "WHERE", absent_for = [2, 3] }
 fields.TO = { kind = "inline_value" }
 
 # ===== TOOLBOX_COMMUNICATION =============================================

@@ -170,6 +170,8 @@ robLists_create_with = [
   "Liste : %LIST_TYPE <- %N0 %ADD0 | %N1 %ADD1 | %N2 %ADD2 | %N3 %ADD3 | %N4 %ADD4 | %N5 %ADD5",
   "Liste %LIST_TYPE mit %N0 %ADD0 | %N1 %ADD1 | %N2 %ADD2 | %N3 %ADD3 | %N4 %ADD4 | %N5 %ADD5",
 ]
+robLists_getIndex = ["von der Liste %VALUE %MODE %WHERE"]
+robLists_setIndex = ["von der Liste %LIST %MODE %WHERE ein %TO"]
 # "bis" is what a worksheet says; the arrow of `solange Zähler <` is not.
 robControls_for = [
   "Zähle %VAR von %FROM bis %TO mit Schrittweite %BY | mache %DO",

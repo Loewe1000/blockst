@@ -130,6 +130,8 @@ robControls_for = [
   "count with %VAR from %FROM to %TO by %BY | do %DO",
   "count with %VAR from %FROM to %TO | do %DO",
 ]
+robLists_getIndex = ["in list %VALUE %MODE %WHERE"]
+robLists_setIndex = ["in list %LIST %MODE %WHERE as %TO"]
 mbedCommunication_sendBlock = [
   "send message %TYPE %sendData",
   "send message %sendData with strength %POWER",
