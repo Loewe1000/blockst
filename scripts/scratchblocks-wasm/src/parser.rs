@@ -429,11 +429,7 @@ fn data() -> &'static ParserData {
 
             for (block_id, spec) in &native_specs {
                 blocks_by_hash.entry(hash_spec(spec)).or_default().push(block_id.clone());
-                if let Some(block_def) = commands_by_id.get(block_id) {
-                    if !block_def.inputs.is_empty() {
-                        let typed_hash = build_typed_hash(spec, &block_def.inputs);
-                        blocks_by_hash.entry(typed_hash).or_default().push(block_id.clone());
-                    }
+                if commands_by_id.contains_key(block_id) {
                     if let Some(icon) = extract_icon(spec) {
                         let icon_hash = hash_spec(spec).replace(&hash_spec(icon), unicode_icon(icon));
                         blocks_by_hash.entry(icon_hash).or_default().push(block_id.clone());
@@ -443,11 +439,6 @@ fn data() -> &'static ParserData {
                     if let Some(at_name) = unicode_to_at_spec(spec) {
                         let at_hash = hash_spec(&at_name);
                         blocks_by_hash.entry(at_hash).or_default().push(block_id.clone());
-                        // Also register typed hash for the @ version
-                        if !block_def.inputs.is_empty() {
-                            let typed_hash = build_typed_hash(&at_name, &block_def.inputs);
-                            blocks_by_hash.entry(typed_hash).or_default().push(block_id.clone());
-                        }
                     }
                 }
             }
@@ -455,11 +446,7 @@ fn data() -> &'static ParserData {
             // Register aliases (e.g. Scratch 2 → Scratch 3 name mappings)
             for (alias_spec, block_id) in &locale.aliases {
                 blocks_by_hash.entry(hash_spec(alias_spec)).or_default().push(block_id.clone());
-                if let Some(block_def) = commands_by_id.get(block_id) {
-                    if !block_def.inputs.is_empty() {
-                        let typed_hash = build_typed_hash(alias_spec, &block_def.inputs);
-                        blocks_by_hash.entry(typed_hash).or_default().push(block_id.clone());
-                    }
+                if commands_by_id.contains_key(block_id) {
                     if let Some(icon) = extract_icon(alias_spec) {
                         let icon_hash = hash_spec(alias_spec).replace(&hash_spec(icon), unicode_icon(icon));
                         blocks_by_hash.entry(icon_hash).or_default().push(block_id.clone());
@@ -469,6 +456,12 @@ fn data() -> &'static ParserData {
                         blocks_by_hash.entry(at_hash).or_default().push(block_id.clone());
                     }
                 }
+            }
+
+            // Hash maps come in any order; which block wins a tie must not.
+            for ids in blocks_by_hash.values_mut() {
+                ids.sort();
+                ids.dedup();
             }
 
             // A translated locale carries specs and mouth labels only; its
@@ -931,22 +924,60 @@ struct Parser<'a> {
     index: usize,
     languages: Vec<&'a LanguageRuntime>,
 }
-/// "[floor v] of (…)" and "[x position v] of [Sprite v]" read the same in most
-/// languages. The sprite always comes from a menu, the number never does.
-fn prefer_of_block_candidate<'a>(ids: &'a [String], children: &[Child]) -> Option<&'a str> {
-    let math = ids.iter().find(|id| *id == "OPERATORS_MATHOP")?;
-    let sensing = ids.iter().find(|id| *id == "SENSING_OF")?;
-    let all_menus = children.iter().all(|child| match child {
-        Child::Input(input) => matches!(input.shape.as_str(), "dropdown" | "number-dropdown"),
-        _ => true,
-    });
-    Some(if all_menus { sensing } else { math }.as_str())
+/// How badly the slots of a typed block fit a definition; 0 is a perfect fit.
+///
+/// Many blocks share their words: "[floor v] of (2)" and "[x position v] of
+/// [Cat v]", "[list v] contains (1)?" and "[abc] contains [b]?", "running time
+/// (ms)" and "running time (micros)". What stands in the slots tells them apart.
+fn slot_mismatch(spec: &str, def: &BlockDef, children: &[Child], wrapper: &str) -> u32 {
+    let is_value = |shape: &str| shape.contains("reporter") || shape.contains("boolean");
+    let mut cost = match wrapper {
+        "boolean" if !def.shape.contains("boolean") => 4,
+        "reporter" if !is_value(&def.shape) => 4,
+        "stack" if is_value(&def.shape) => 4,
+        _ => 0,
+    };
+    let slots: Vec<String> = tokenize_spec(spec).into_iter().filter(|t| is_placeholder(t) || is_literal_paren(t)).collect();
+    let inputs: Vec<&InputNode> = children.iter().filter_map(|c| match c { Child::Input(input) => Some(input), _ => None }).collect();
+    if slots.len() != inputs.len() {
+        return cost;
+    }
+    for (slot, input) in slots.iter().zip(inputs) {
+        if is_literal_paren(slot) {
+            // "(ms)" arrives as a round block that holds nothing but a word.
+            let typed: String = match &input.nested {
+                Some(block) => block.children.iter().map(|c| match c { Child::Label(word) => word.as_str(), _ => "\u{0}" }).collect(),
+                None => input.value.clone(),
+            };
+            let bare = |s: &str| s.chars().filter(|c| !matches!(c, ' ' | '(' | ')')).collect::<String>();
+            cost += if bare(&typed) == bare(slot) { 0 } else { 3 };
+            continue;
+        }
+        let kind = slot[1..].parse::<usize>().ok().and_then(|n| def.inputs.get(n.wrapping_sub(1))).map(|k| k.as_str()).unwrap_or("");
+        let numeric = is_number_literal(input.value.trim());
+        // A round menu holds a number in "note (60 v)" and a name in "(Cat v)".
+        let menu = input.shape == "dropdown" || input.shape == "number-dropdown" && !numeric;
+        let plain = input.nested.is_none();
+        cost += if kind.starts_with("%m") {
+            if menu { 0 } else if input.shape == "number-dropdown" { 1 } else { 2 }
+        } else if kind.starts_with("%n") {
+            if menu || matches!(input.shape.as_str(), "boolean" | "color") { 2 } else if plain && input.shape == "string" && !numeric { 1 } else { 0 }
+        } else if kind.starts_with("%s") {
+            if menu { 2 } else { 0 }
+        } else if kind.starts_with("%b") {
+            if input.shape == "boolean" { 0 } else { 2 }
+        } else if kind.starts_with("%c") {
+            if input.shape == "color" || !plain { 0 } else { 2 }
+        } else {
+            0
+        };
+    }
+    cost
 }
 
 impl<'a> Parser<'a> {
-    fn match_block_candidate(&self, children: &[Child], forced_category: Option<&str>) -> Option<(String, usize)> {
+    fn match_block_candidate(&self, children: &[Child], forced_category: Option<&str>, wrapper: &str) -> Option<(String, usize)> {
         let hash = minify_hash(&children_hash(children));
-        let typed_hash = minify_hash(&children_typed_hash(children));
         let has_dropdown_input = children
             .iter()
             .any(|c| matches!(c, Child::Input(i) if i.shape == "dropdown"));
@@ -965,13 +996,7 @@ impl<'a> Parser<'a> {
         }
 
         for (lang_idx, language) in self.languages.iter().enumerate() {
-            let lookup_key = if language.blocks_by_hash.contains_key(&typed_hash) {
-                &typed_hash
-            } else {
-                &hash
-            };
-
-            let Some(ids) = language.blocks_by_hash.get(lookup_key) else {
+            let Some(ids) = language.blocks_by_hash.get(&hash) else {
                 continue;
             };
 
@@ -994,11 +1019,16 @@ impl<'a> Parser<'a> {
                 continue;
             }
 
-            if let Some(preferred_id) = prefer_effect_block_candidate(&candidate_ids, children) {
-                return Some((preferred_id.to_string(), lang_idx));
-            }
+            let cost = |id: &String| {
+                match (language.native_specs.get(id), data().block_def(&language.code, id)) {
+                    (Some(spec), Some(def)) => slot_mismatch(spec, def, children, wrapper),
+                    _ => 0,
+                }
+            };
+            let least = candidate_ids.iter().map(cost).min().unwrap_or(0);
+            let candidate_ids: Vec<String> = candidate_ids.iter().filter(|id| cost(id) == least).cloned().collect();
 
-            if let Some(preferred_id) = prefer_of_block_candidate(&candidate_ids, children) {
+            if let Some(preferred_id) = prefer_effect_block_candidate(&candidate_ids, children) {
                 return Some((preferred_id.to_string(), lang_idx));
             }
 
@@ -1246,7 +1276,7 @@ impl<'a> Parser<'a> {
             return self.paint_category_default(normalized);
         }
 
-        if let Some((matched_id, lang_idx)) = self.match_block_candidate(&content_children, Some(normalized)) {
+        if let Some((matched_id, lang_idx)) = self.match_block_candidate(&content_children, Some(normalized), "") {
             let language = self.languages[lang_idx];
             let block_def = data().block_def(&language.code, &matched_id).expect("matched block has a definition");
             let spec = language
@@ -1498,7 +1528,7 @@ impl<'a> Parser<'a> {
     }
 
     fn paint_block(&self, fallback_shape: &str, children: Vec<Child>) -> Result<ParsedBlock, String> {
-        if let Some((matched_id, lang_idx)) = self.match_block_candidate(&children, None) {
+        if let Some((matched_id, lang_idx)) = self.match_block_candidate(&children, None, fallback_shape) {
             let language = self.languages[lang_idx];
             let block_def = data().block_def(&language.code, &matched_id).expect("matched block has a definition");
             let spec = language.native_specs.get(&matched_id).map(|s| s.as_str()).unwrap_or("");
@@ -1643,15 +1673,16 @@ fn tokenize_spec(spec: &str) -> Vec<String> {
                 current.clear();
             }
         } else if ch == '%' {
-            let is_placeholder = chars.peek().map_or(false, |c| c.is_ascii_alphanumeric());
-            if is_placeholder {
+            if chars.peek().map_or(false, |c| c.is_ascii_alphanumeric()) {
                 if !current.is_empty() {
                     tokens.push(current.clone());
                     current.clear();
                 }
                 current.push('%');
+                // "%1gedurende%2": some translations leave no space after the slot.
+                let numbered = chars.peek().map_or(false, |c| c.is_ascii_digit());
                 while let Some(&next) = chars.peek() {
-                    if next.is_ascii_alphanumeric() || next == '.' {
+                    if if numbered { next.is_ascii_digit() } else { next.is_ascii_alphanumeric() || next == '.' } {
                         current.push(next);
                         chars.next();
                     } else {
@@ -1663,6 +1694,20 @@ fn tokenize_spec(spec: &str) -> Vec<String> {
             } else {
                 current.push(ch);
             }
+        } else if ch == '(' && {
+            // "(ms)", "(milli g)", also glued to a word: "a(z)"
+            let inner: String = chars.clone().take_while(|c| *c != ')').collect();
+            !inner.trim().is_empty() && !inner.contains(['(', '%']) && chars.clone().any(|c| c == ')')
+        } {
+            if !current.is_empty() {
+                tokens.push(std::mem::take(&mut current));
+            }
+            current.push(ch);
+            for next in chars.by_ref() {
+                current.push(next);
+                if next == ')' { break; }
+            }
+            tokens.push(std::mem::take(&mut current));
         } else {
             current.push(ch);
         }
@@ -1671,6 +1716,11 @@ fn tokenize_spec(spec: &str) -> Vec<String> {
         tokens.push(current);
     }
     tokens
+}
+
+/// `%1` or `%m.sprite`, but not a lone percent sign or Japanese "%にする".
+fn is_placeholder(token: &str) -> bool {
+    token.strip_prefix('%').map_or(false, |rest| rest.starts_with(|c: char| c.is_ascii_alphanumeric()))
 }
 
 fn canonical_children(spec: &str, _has_loop_arrow: bool, parsed_children: Vec<Child>) -> Vec<Child> {
@@ -1685,7 +1735,7 @@ fn canonical_children(spec: &str, _has_loop_arrow: bool, parsed_children: Vec<Ch
             // the typed `(ms)` stands in for the unit label
             let _ = parsed_inputs.next();
             children.push(Child::Label(token.to_string()));
-        } else if token.starts_with('%') && token.len() > 1 {
+        } else if is_placeholder(token) {
             let mut input = parsed_inputs.next().unwrap_or_else(|| InputNode {
                 shape: placeholder_shape(token).to_string(),
                 value: String::new(),
@@ -1718,7 +1768,7 @@ fn children_hash(children: &[Child]) -> String {
     let mut words = Vec::new();
     for child in children {
         match child {
-            Child::Label(value) => words.push(value.clone()),
+            Child::Label(value) => words.extend(value.split(' ').filter(|w| !matches!(*w, "," | "?" | ":" | ".")).map(str::to_string)),
             Child::Icon(name) => words.push(format!("@{name}")),
             Child::Input(input) => {
                 if input.shape == "dropdown" && input.value.contains('⚑') {
@@ -1730,66 +1780,6 @@ fn children_hash(children: &[Child]) -> String {
         }
     }
     words.join(" ")
-}
-
-fn children_typed_hash(children: &[Child]) -> String {
-    let mut words = Vec::new();
-    for child in children {
-        match child {
-            Child::Label(value) => words.push(value.clone()),
-            Child::Icon(name) => words.push(format!("@{name}")),
-            Child::Input(input) => {
-                if input.shape == "dropdown" && input.value.contains('⚑') {
-                    words.push("@greenFlag".to_string())
-                } else {
-                    let kind = input_shape_code(&input.shape);
-                    words.push(kind)
-                }
-            }
-        }
-    }
-    words.join(" ")
-}
-
-fn input_shape_code(shape: &str) -> String {
-    format!("_{}_", match shape {
-        "dropdown" | "number-dropdown" => "d",
-        "number" => "n",
-        "boolean" => "b",
-        "string" => "s",
-        "color" => "c",
-        _ => "x",
-    })
-}
-
-fn spec_placeholder_code(placeholder: &str) -> &'static str {
-    if placeholder.starts_with("%b") { "_b_" }
-    else if placeholder.starts_with("%n") { "_n_" }
-    else if placeholder.starts_with("%c") { "_c_" }
-    else if placeholder.starts_with("%m") || placeholder.starts_with("%d") { "_d_" }
-    else { "_s_" }
-}
-
-fn build_typed_hash(spec: &str, inputs: &[String]) -> String {
-    let mut out = String::new();
-    let tokens = tokenize_spec(spec);
-    let mut input_idx = 0;
-    for token in tokens {
-        if token.starts_with('%') && token.len() > 1 {
-            let code = if input_idx < inputs.len() {
-                spec_placeholder_code(&inputs[input_idx])
-            } else {
-                "_x_"
-            };
-            input_idx += 1;
-            out.push_str(code);
-            out.push(' ');
-        } else if !matches!(token.as_str(), "," | "?" | ":" | ".") {
-            out.push_str(&token);
-            out.push(' ');
-        }
-    }
-    minify_hash(&out)
 }
 
 /// A spec token that is a parenthesised unit — MakeCode's "pausiere (ms)
@@ -1804,7 +1794,7 @@ fn hash_spec(spec: &str) -> String {
     let mut out = String::new();
     let tokens = tokenize_spec(spec);
     for token in tokens {
-        if (token.starts_with('%') && token.len() > 1) || is_literal_paren(&token) {
+        if is_placeholder(&token) || is_literal_paren(&token) {
             out.push_str(" _ ");
         } else if !matches!(token.as_str(), "," | "?" | ":" | ".") {
             out.push_str(&token);
@@ -2021,6 +2011,20 @@ ende"#;
     }
 
     #[test]
+    fn test_units_and_menus_tell_blocks_apart() {
+        for (code, language, id) in [
+            ("(running time (ms))", "makecode-en", "device_get_running_time"),
+            ("(running time (micros))", "makecode-en", "device_get_running_time_micros"),
+            ("<[scores v] contains (x)?>", "en", "DATA_LISTCONTAINSITEM"),
+            ("<[scores] contains [x]?>", "en", "OPERATORS_CONTAINS"),
+            ("speel drum (5) gedurende (0.25) maten", "nl", "music.playDrumForBeats"),
+        ] {
+            let result = parse_internal(code, language, false).expect("parse failed");
+            assert_eq!(result[0][0].id, id, "{code}");
+        }
+    }
+
+    #[test]
     fn test_category_default_motion_suffix() {
         let result = parse_internal("::motion", "en", false).expect("parse failed");
         let block = &result[0][0];
@@ -2189,5 +2193,77 @@ fn color_parameters_in(block: &mut ParsedBlock, params: &[String]) {
     }
     for inner in block.body.iter_mut().chain(block.else_ifs.iter_mut()).chain(block.else_body.iter_mut()) {
         color_parameters_in(inner, params);
+    }
+}
+
+/// Writes down every block of every language, reads it back and expects the same
+/// block, once with plain slots and once with a block in each of them.
+#[cfg(test)]
+mod every_block {
+    use super::*;
+
+    /// Cannot be read back from the bare words, for a reason of their own.
+    const KNOWN: &[(&str, &str)] = &[
+        ("*", "control_else"),                    // the word alone, as CONTROL_ELSE
+        ("*", "text_join"),                       // has no words
+        ("*", "function_call"),                   // a call of a custom block
+        ("*", "procedures_callnoreturn"),
+        ("fr", "DATA_ADDTOLIST"),                 // "ajouter (…) à […]" means a variable unless "::list" says so
+        ("fa", "EVENT_WHENGREATERTHAN"),          // "<" opens a condition
+        ("fa", "videoSensing.whenMotionGreaterThan"),
+        ("*", "ev3.whenBrightnessLessThan"),
+        ("*", "ev3.whenDistanceLessThan"),
+        ("tr", "ev3.motorTurnCounterClockwise"),
+        ("*", "wedo2.playNoteFor"),               // same words as ev3.beepNote
+        ("jwinf-de", "colourRGB"),                // "( %1, %2, %3 )"
+        ("makecode-ko", "math_op2"),
+        ("makecode-pt-pt", "radio_set_group"),    // starts with the word for "define"
+    ];
+
+    fn fill(spec: &str, inputs: &[String], nested: bool) -> String {
+        let mut out = String::new();
+        let mut chars = spec.chars().peekable();
+        while let Some(c) = chars.next() {
+            if c == '%' && chars.peek().map_or(false, |d| d.is_ascii_digit()) {
+                let mut n = String::new();
+                while let Some(d) = chars.peek().filter(|d| d.is_ascii_digit()) { n.push(*d); chars.next(); }
+                let i: usize = n.parse().unwrap();
+                let kind = inputs.get(i - 1).map(|s| s.as_str()).unwrap_or("%s");
+                out.push_str(if kind.starts_with("%b") { if nested { "<(1) = (2)>" } else { "<>" } }
+                    else if kind.starts_with("%m") { "[abc v]" }
+                    else if kind.starts_with("%d") { if nested { "((1) + (2))" } else { "(5 v)" } }
+                    else if kind.starts_with("%c") { "[#ff0000]" }
+                    else if kind.starts_with("%n") { if nested { "((1) + (2))" } else { "(10)" } }
+                    else if nested { "((1) + (2))" } else { "[abc]" });
+            } else { out.push(c); }
+        }
+        out
+    }
+
+    #[test]
+    fn reads_back_as_itself() {
+        let d = data();
+        let mut wrong = Vec::new();
+        for (code, rt) in &d.languages {
+            for (id, spec) in &rt.native_specs {
+                let Some(def) = d.block_def(code, id) else { continue };
+                if KNOWN.iter().any(|(c, k)| k == id && (*c == "*" || c == code)) { continue; }
+                for nested in [false, true] {
+                    let text = fill(spec, &def.inputs, nested);
+                    let text = if def.shape.contains("reporter") { format!("({text})") } else if def.shape.contains("boolean") { format!("<{text}>") } else { text };
+                    let blocks = parse_internal(&text, code, false).expect("parse failed");
+                    let got = &blocks[0][0].id;
+                    // Two blocks with the very same words and slots cannot be told apart.
+                    let twin = rt.native_specs.get(got).map_or(false, |other| hash_spec(other) == hash_spec(spec))
+                        && d.block_def(code, got).map_or(false, |o| {
+                            let kinds = |inputs: &[String]| inputs.iter().map(|k| k.chars().take(2).collect::<String>()).collect::<Vec<_>>();
+                            o.shape.contains("reporter") == def.shape.contains("reporter") && (kinds(&o.inputs) == kinds(&def.inputs) || nested)
+                        });
+                    if got != id && !twin { wrong.push(format!("{code} {id} -> {got}: {text}")); }
+                }
+            }
+        }
+        wrong.sort();
+        assert!(wrong.is_empty(), "{} blocks read as another one:\n{}", wrong.len(), wrong.join("\n"));
     }
 }
