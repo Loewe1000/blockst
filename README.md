@@ -45,6 +45,23 @@ e.g. [/0.3.0/](https://loewe1000.github.io/blockst/0.3.0/), and as a PDF in each
   script that starts with a `define`, `(name)` and `<var [name]>` that match
   a parameter of the definition are drawn as argument reporters instead of
   orange variables.
+- **`else if` arms** in MakeCode and Blockly ifs ("ansonsten wenn … dann",
+  "sonst falls …") and "sonst wenn" in Open Roberta (NEPO), any number of
+  them. In the parse tree they are `else-ifs`.
+- **Project files can be read:** saved MakeCode projects and programs
+  exported from the Open Roberta Lab, with functions and arrays in MakeCode
+  notation and functions in NEPO (definitions, return, calls). List blocks
+  without an index ("erstes", "letztes") and the lab's expert blocks are
+  drawn too.
+- **Better `.sb3` import:** a block or variable in a text slot stays a block
+  (`say (score)`), `touching [Sprite v]?` reads its menu, statement blocks
+  and menus follow the language of the import, and typed text keeps its
+  spaces.
+- **Fixes:** a math function of a nested block is the operator, not
+  "… of sprite", and the slots decide between blocks that share the same
+  words, in every language.
+- The fixes of 0.4.4: a `define` starts its own script, and the SVG no
+  longer has a stray `"` before `</defs>`.
 
 ### In 0.4.4
 
