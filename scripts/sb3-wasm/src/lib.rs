@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::io::{Cursor, Read};
-use std::sync::Mutex;
+use std::cell::RefCell;
 
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -9,7 +9,13 @@ use zip::ZipArchive;
 #[cfg(target_arch = "wasm32")]
 use wasm_minimal_protocol::wasm_func;
 
-static CURRENT_LANG: Mutex<String> = Mutex::new(String::new());
+thread_local! {
+  static CURRENT_LANG: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+fn current_lang() -> String {
+  CURRENT_LANG.with(|lang| lang.borrow().clone())
+}
 
 #[cfg(target_arch = "wasm32")]
 wasm_minimal_protocol::initiate_protocol!();
@@ -106,9 +112,53 @@ fn sanitize_square_brackets(value: &str) -> String {
   value.replace('[', "(").replace(']', ")")
 }
 
+/// Whether one pair of brackets holds the whole value: true for `<a = b>`, false
+/// for `<a> and <b>`, although both start and end with a bracket. Comparison
+/// signs stand between spaces and do not count.
+fn is_wrapped(value: &str, open: char, close: char) -> bool {
+  let mut chars = value.chars().peekable();
+  let mut stack: Vec<char> = Vec::new();
+  let mut before = ' ';
+  if chars.peek() != Some(&open) { return false; }
+  while let Some(c) = chars.next() {
+    let sign = matches!(c, '<' | '>') && before == ' ' && chars.peek() == Some(&' ');
+    match c {
+      _ if stack.last() == Some(&'[') && c != ']' => {}
+      '(' | '[' => stack.push(c),
+      '<' if !sign => stack.push(c),
+      ')' | ']' => { stack.pop(); }
+      '>' if !sign => { stack.pop(); }
+      _ => {}
+    }
+    if stack.is_empty() { return c == close && chars.peek().is_none(); }
+    before = c;
+  }
+  false
+}
+
+/// A block in a slot, in the brackets of its shape.
+fn as_expression_token(value: &str, boolean: bool) -> String {
+  let value = value.trim();
+  if is_wrapped(value, '(', ')') || is_wrapped(value, '<', '>') {
+    value.to_string()
+  } else if boolean {
+    format!("<{value}>")
+  } else {
+    format!("({value})")
+  }
+}
+
+/// The opcodes with pointed ends.
+fn is_boolean_opcode(opcode: &str) -> bool {
+  matches!(opcode, "operator_gt" | "operator_lt" | "operator_equals" | "operator_and" | "operator_or" | "operator_not"
+    | "operator_contains" | "sensing_touchingobject" | "sensing_touchingcolor" | "sensing_coloristouchingcolor"
+    | "sensing_keypressed" | "sensing_mousedown" | "sensing_loud" | "sensing_online" | "data_listcontainsitem"
+    | "argument_reporter_boolean")
+}
+
 fn as_number_token(value: &str) -> String {
   let normalized = value.trim();
-  if normalized.starts_with('(') && normalized.ends_with(')') {
+  if is_wrapped(normalized, '(', ')') || is_wrapped(normalized, '<', '>') {
     normalized.to_string()
   } else if normalized.is_empty() {
     "(0)".to_string()
@@ -124,6 +174,11 @@ fn as_text_token(value: &str) -> String {
   } else {
     format!("[{normalized}]")
   }
+}
+
+/// A menu that may hold a round block instead of a choice.
+fn as_choice_token(value: &str) -> String {
+  if is_wrapped(value.trim(), '(', ')') { value.trim().to_string() } else { as_dropdown_token(value) }
 }
 
 fn as_dropdown_token(value: &str) -> String {
@@ -174,6 +229,17 @@ fn normalize_clone_target(value: &str) -> String {
   }
 }
 
+/// A choice of Scratch's own menus (not a name the project gave) as a dropdown
+/// in the language of the import.
+fn as_menu_token(value: &str) -> String {
+  let lang = current_lang();
+  let value = normalize_menu_value(value);
+  if value.trim().starts_with('(') || value.trim().starts_with('[') {
+    return as_choice_token(&value);
+  }
+  as_dropdown_token(&crate::locales::menu_word(&lang, &value))
+}
+
 fn normalize_menu_value(value: &str) -> String {
   match value.trim() {
     "_random_" => "random position".to_string(),
@@ -188,7 +254,7 @@ fn as_condition_token(value: &str) -> String {
   let normalized = value.trim();
   if normalized.is_empty() {
     "< >".to_string()
-  } else if normalized.starts_with('<') && normalized.ends_with('>') {
+  } else if is_wrapped(normalized, '<', '>') {
     normalized.to_string()
   } else {
     format!("<{}>", normalized)
@@ -200,8 +266,8 @@ fn decode_expression_literal(value: &Value) -> Option<String> {
   let kind = arr.first().and_then(Value::as_i64)?;
 
   match kind {
-    // Scratch variable literal: [12, "VariableName", "variableId"]
-    12 => {
+    // Scratch variable literal: [12, "VariableName", "variableId"], and 13 for a list
+    12 | 13 => {
       let name = arr
         .get(1)
         .map(value_to_text)
@@ -383,8 +449,14 @@ fn render_input_expression(
 
   if let Some(payload) = entry.get(1) {
     if let Some(block_id) = payload.as_str() {
-      if blocks.contains_key(block_id) {
-        return render_expression_by_id(blocks, block_id, seen);
+      if let Some(inner) = blocks.get(block_id) {
+        let rendered = render_expression_by_id(blocks, block_id, seen);
+        // A shadow block is the menu or the number of the slot itself.
+        let shadow = inner.get("shadow").and_then(Value::as_bool).unwrap_or(false);
+        if shadow || !is_expression_input(block, key) {
+          return rendered;
+        }
+        return as_expression_token(&rendered, is_boolean_opcode(inner.get("opcode").and_then(Value::as_str).unwrap_or("")));
       }
     }
 
@@ -405,8 +477,18 @@ fn render_input_expression(
   "".to_string()
 }
 
+/// A slot for text: a block stays a block, everything else is typed text.
+fn render_text_input(blocks: &Map<String, Value>, block: &Map<String, Value>, key: &str, seen: &mut HashSet<String>) -> String {
+  let value = render_input_expression(blocks, block, key, seen);
+  if is_expression_input(block, key) && (is_wrapped(value.trim(), '(', ')') || is_wrapped(value.trim(), '<', '>')) {
+    value.trim().to_string()
+  } else {
+    as_text_token(&value)
+  }
+}
+
 fn render_expression_by_id(blocks: &Map<String, Value>, block_id: &str, seen: &mut HashSet<String>) -> String {
-  let lang = CURRENT_LANG.lock().unwrap_or_else(|e| e.into_inner()).clone();
+  let lang = current_lang();
   if seen.contains(block_id) {
     return "".to_string();
   }
@@ -430,24 +512,29 @@ fn render_expression_by_id(blocks: &Map<String, Value>, block_id: &str, seen: &m
     "operator_divide" => crate::locales::fmt_locale(&lang, "OPERATORS_DIVIDE", &[as_number_token(&input_text("NUM1", seen)), as_number_token(&input_text("NUM2", seen))], "%1 / %2"),
     "operator_mod" => crate::locales::fmt_locale(&lang, "OPERATORS_MOD", &[as_number_token(&input_text("NUM1", seen)), as_number_token(&input_text("NUM2", seen))], "%1 mod %2"),
     "operator_random" => crate::locales::fmt_locale(&lang, "OPERATORS_RANDOM", &[as_number_token(&input_text("FROM", seen)), as_number_token(&input_text("TO", seen))], "pick random %1 to %2"),
-    "operator_join" => crate::locales::fmt_locale(&lang, "OPERATORS_JOIN", &[as_text_token(&input_text("STRING1", seen)), as_text_token(&input_text("STRING2", seen))], "join %1 %2"),
-    "operator_letter_of" => crate::locales::fmt_locale(&lang, "OPERATORS_LETTEROF", &[as_number_token(&input_text("LETTER", seen)), as_text_token(&input_text("STRING", seen))], "letter %1 of %2"),
-    "operator_length" => crate::locales::fmt_locale(&lang, "OPERATORS_LENGTH", &[as_text_token(&input_text("STRING", seen))], "length of %1"),
+    "operator_join" => crate::locales::fmt_locale(&lang, "OPERATORS_JOIN", &[render_text_input(blocks, block, "STRING1", seen), render_text_input(blocks, block, "STRING2", seen)], "join %1 %2"),
+    "operator_letter_of" => crate::locales::fmt_locale(&lang, "OPERATORS_LETTEROF", &[as_number_token(&input_text("LETTER", seen)), render_text_input(blocks, block, "STRING", seen)], "letter %1 of %2"),
+    "operator_length" => crate::locales::fmt_locale(&lang, "OPERATORS_LENGTH", &[render_text_input(blocks, block, "STRING", seen)], "length of %1"),
     "operator_round" => crate::locales::fmt_locale(&lang, "OPERATORS_ROUND", &[as_number_token(&input_text("NUM", seen))], "round %1"),
     "operator_mathop" => {
       let operator = get_field_value(block, "OPERATOR", "abs");
-      crate::locales::fmt_locale(&lang, "OPERATORS_MATHOP", &[as_dropdown_token(&operator), as_number_token(&input_text("NUM", seen))], "%1 of %2")
+      crate::locales::fmt_locale(&lang, "OPERATORS_MATHOP", &[as_menu_token(&operator), as_number_token(&input_text("NUM", seen))], "%1 of %2")
     }
-    "operator_contains" => crate::locales::fmt_locale(&lang, "OPERATORS_CONTAINS", &[as_text_token(&input_text("STRING1", seen)), as_text_token(&input_text("STRING2", seen))], "<%1 contains %2?>"),
+    "operator_contains" => crate::locales::fmt_locale(&lang, "OPERATORS_CONTAINS", &[render_text_input(blocks, block, "STRING1", seen), render_text_input(blocks, block, "STRING2", seen)], "<%1 contains %2?>"),
     "operator_gt" => crate::locales::fmt_locale(&lang, "OPERATORS_GT", &[as_number_token(&input_text("OPERAND1", seen)), as_number_token(&input_text("OPERAND2", seen))], "<%1 > %2>"),
     "operator_lt" => crate::locales::fmt_locale(&lang, "OPERATORS_LT", &[as_number_token(&input_text("OPERAND1", seen)), as_number_token(&input_text("OPERAND2", seen))], "<%1 < %2>"),
-    "operator_equals" => crate::locales::fmt_locale(&lang, "OPERATORS_EQUALS", &[as_text_token(&input_text("OPERAND1", seen)), as_text_token(&input_text("OPERAND2", seen))], "<%1 = %2>"),
+    "operator_equals" => crate::locales::fmt_locale(&lang, "OPERATORS_EQUALS", &[render_text_input(blocks, block, "OPERAND1", seen), render_text_input(blocks, block, "OPERAND2", seen)], "<%1 = %2>"),
     "operator_and" => crate::locales::fmt_locale(&lang, "OPERATORS_AND", &[as_condition_token(&input_text("OPERAND1", seen)), as_condition_token(&input_text("OPERAND2", seen))], "<%1 and %2>"),
     "operator_or" => crate::locales::fmt_locale(&lang, "OPERATORS_OR", &[as_condition_token(&input_text("OPERAND1", seen)), as_condition_token(&input_text("OPERAND2", seen))], "<%1 or %2>"),
     "operator_not" => crate::locales::fmt_locale(&lang, "OPERATORS_NOT", &[as_condition_token(&input_text("OPERAND", seen))], "<not %1>"),
     "sensing_touchingobject" => {
-      let object = normalize_menu_value(&get_field_value(block, "TOUCHINGOBJECTMENU", "mouse-pointer"));
-      crate::locales::fmt_locale(&lang, "SENSING_TOUCHINGOBJECT", &[as_dropdown_token(&object)], "<touching %1?>")
+      let object_input = input_text("TOUCHINGOBJECTMENU", seen);
+      let object = if object_input.is_empty() {
+        get_field_value(block, "TOUCHINGOBJECTMENU", "mouse-pointer")
+      } else {
+        object_input
+      };
+      crate::locales::fmt_locale(&lang, "SENSING_TOUCHINGOBJECT", &[as_menu_token(&object)], "<touching %1?>")
     }
     "sensing_touchingcolor" => {
       let color = as_color_arg(&input_text("COLOR", seen));
@@ -470,15 +557,15 @@ fn render_expression_by_id(blocks: &Map<String, Value>, block_id: &str, seen: &m
       } else {
         key_input
       };
-      crate::locales::fmt_locale(&lang, "SENSING_KEYPRESSED", &[as_dropdown_token(&key)], "<key %1 pressed?>")
+      crate::locales::fmt_locale(&lang, "SENSING_KEYPRESSED", &[as_menu_token(&key)], "<key %1 pressed?>")
     }
     "sensing_keyoptions" => get_field_value(block, "KEY_OPTION", "space"),
     "sensing_mousedown" => crate::locales::fmt_locale(&lang, "SENSING_MOUSEDOWN", &[], "<mouse down?>"),
     "sensing_mousex" => crate::locales::fmt_locale(&lang, "SENSING_MOUSEX", &[], "(mouse x)"),
     "sensing_mousey" => crate::locales::fmt_locale(&lang, "SENSING_MOUSEY", &[], "(mouse y)"),
-    "motion_xposition" => crate::locales::fmt_locale(&lang, "MOTION_XPOSITION", &[], "(x position)"),
-    "motion_yposition" => crate::locales::fmt_locale(&lang, "MOTION_YPOSITION", &[], "(y position)"),
-    "motion_direction" => crate::locales::fmt_locale(&lang, "MOTION_DIRECTION", &[], "(direction)"),
+    "motion_xposition" => crate::locales::fmt_locale(&lang, "SENSING_OF_XPOSITION", &[], "(x position)"),
+    "motion_yposition" => crate::locales::fmt_locale(&lang, "SENSING_OF_YPOSITION", &[], "(y position)"),
+    "motion_direction" => crate::locales::fmt_locale(&lang, "SENSING_OF_DIRECTION", &[], "(direction)"),
     "looks_costume" => get_field_value(block, "COSTUME", "costume1"),
     "looks_backdrops" => get_field_value(block, "BACKDROP", "backdrop1"),
     "music_menu_INSTRUMENT" => get_field_value(block, "INSTRUMENT", "1"),
@@ -526,19 +613,19 @@ fn render_expression_by_id(blocks: &Map<String, Value>, block_id: &str, seen: &m
     "control_get_counter" => crate::locales::fmt_locale(&lang, "CONTROL_GET_COUNTER", &[], "counter"),
     "looks_backdropnumbername" => {
       let property = get_field_value(block, "NUMBER_NAME", "number");
-      crate::locales::fmt_locale(&lang, "LOOKS_BACKDROPNUMBERNAME", &[as_text_token(&property)], "backdrop %1")
+      crate::locales::fmt_locale(&lang, "LOOKS_BACKDROPNUMBERNAME", &[as_menu_token(&property)], "backdrop %1")
     }
     "looks_costumenumbername" => {
       let property = get_field_value(block, "NUMBER_NAME", "number");
-      crate::locales::fmt_locale(&lang, "LOOKS_COSTUMENUMBERNAME", &[as_text_token(&property)], "costume %1")
+      crate::locales::fmt_locale(&lang, "LOOKS_COSTUMENUMBERNAME", &[as_menu_token(&property)], "costume %1")
     }
-    "looks_size" => crate::locales::fmt_locale(&lang, "LOOKS_SIZE", &[], "size"),
+    "looks_size" => crate::locales::fmt_locale(&lang, "SENSING_OF_SIZE", &[], "size"),
     "motion_xscroll" => crate::locales::fmt_locale(&lang, "MOTION_XSCROLL", &[], "x scroll"),
     "motion_yscroll" => crate::locales::fmt_locale(&lang, "MOTION_YSCROLL", &[], "y scroll"),
     "sensing_coloristouchingcolor" => crate::locales::fmt_locale(&lang, "SENSING_COLORISTOUCHINGCOLOR", &[as_color_arg(&input_text("COLOR", seen)), as_color_arg(&input_text("COLOR2", seen))], "<color %1 is touching %2?>"),
     "sensing_current" => {
       let current = get_field_value(block, "CURRENTMENU", "year");
-      crate::locales::fmt_locale(&lang, "SENSING_CURRENT", &[as_dropdown_token(&current)], "current %1")
+      crate::locales::fmt_locale(&lang, "SENSING_CURRENT", &[as_menu_token(&current)], "current %1")
     }
     "sensing_dayssince2000" => crate::locales::fmt_locale(&lang, "SENSING_DAYSSINCE2000", &[], "days since 2000"),
     "sensing_distanceto" => {
@@ -548,7 +635,7 @@ fn render_expression_by_id(blocks: &Map<String, Value>, block_id: &str, seen: &m
       } else {
         object_input
       };
-      crate::locales::fmt_locale(&lang, "SENSING_DISTANCETO", &[normalize_menu_value(&object)], "distance to %1")
+      crate::locales::fmt_locale(&lang, "SENSING_DISTANCETO", &[as_menu_token(&object)], "distance to %1")
     }
     "sensing_loud" => crate::locales::fmt_locale(&lang, "SENSING_LOUD", &[], "loudness > (10)"),
     "sensing_of" => {
@@ -559,7 +646,7 @@ fn render_expression_by_id(blocks: &Map<String, Value>, block_id: &str, seen: &m
       } else {
         object_input
       };
-      crate::locales::fmt_locale(&lang, "SENSING_OF", &[normalize_menu_value(&property), normalize_menu_value(&object)], "%1 of %2")
+      crate::locales::fmt_locale(&lang, "SENSING_OF", &[as_menu_token(&property), as_menu_token(&object)], "%1 of %2")
     }
     "sensing_of_object_menu" => get_field_value(block, "OBJECT", "Stage"),
     "sensing_userid" => crate::locales::fmt_locale(&lang, "SENSING_USERID", &[], "user id"),
@@ -575,7 +662,7 @@ fn render_expression_by_id(blocks: &Map<String, Value>, block_id: &str, seen: &m
     "videoSensing_videoOn" => {
       let attribute = get_field_value(block, "ATTRIBUTE", "motion").to_ascii_lowercase();
       let subject = get_field_value(block, "SUBJECT", "this sprite").to_ascii_lowercase();
-      crate::locales::fmt_locale(&lang, "VIDEOSENSING_VIDEOON", &[as_dropdown_token(&attribute), as_dropdown_token(&subject)], "video %1 on %2")
+      crate::locales::fmt_locale(&lang, "VIDEOSENSING_VIDEOON", &[as_menu_token(&attribute), as_menu_token(&subject)], "video %1 on %2")
     }
     other => sanitize_square_brackets(&format!("unsupported:{other}")),
   };
@@ -624,7 +711,7 @@ fn render_statement(
   indent: &str,
   seen: &mut HashSet<String>,
 ) -> Vec<String> {
-  let lang = CURRENT_LANG.lock().unwrap_or_else(|e| e.into_inner()).clone();
+  let lang = current_lang();
   let Some(block) = blocks.get(block_id).and_then(Value::as_object) else {
     return vec![format!("{indent}// missing block: {block_id}")];
   };
@@ -643,25 +730,21 @@ fn render_statement(
     "event_whenflagclicked" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "EVENT_WHENFLAGCLICKED", &[], "when flag clicked"))],
     "event_whenkeypressed" => {
       let key = get_field_value(block, "KEY_OPTION", "space");
-      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "EVENT_WHENKEYPRESSED", &[as_dropdown_token(&key)], "when %1 key pressed"))]
+      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "EVENT_WHENKEYPRESSED", &[as_menu_token(&key)], "when %1 key pressed"))]
     }
     "event_whenthisspriteclicked" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "EVENT_WHENTHISSPRITECLICKED", &[], "when this sprite clicked"))],
     "event_whenbackdropswitchesto" => {
       let backdrop = get_field_value(block, "BACKDROP", "backdrop1");
-      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "EVENT_WHENBACKDROPSWITCHESTO", &[as_dropdown_token(&backdrop)], "when backdrop switches to %1"))]
+      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "EVENT_WHENBACKDROPSWITCHESTO", &[as_menu_token(&backdrop)], "when backdrop switches to %1"))]
     }
     "event_whenbroadcastreceived" => {
       let message = get_field_value(block, "BROADCAST_OPTION", "message1");
-      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "EVENT_WHENBROADCASTRECEIVED", &[as_dropdown_token(&message)], "when I receive %1"))]
+      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "EVENT_WHENBROADCASTRECEIVED", &[as_choice_token(&message)], "when I receive %1"))]
     }
     "event_whengreaterthan" => {
       let menu = get_field_value(block, "WHENGREATERTHANMENU", "LOUDNESS").to_ascii_lowercase();
       let element = if menu == "timer" { "timer" } else { "loudness" };
-      vec![format!(
-        "{indent}when {} > {}",
-        as_dropdown_token(element),
-        as_number_token(&input_text("VALUE", &mut expr_seen))
-      )]
+      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "EVENT_WHENGREATERTHAN", &[as_menu_token(element), as_number_token(&input_text("VALUE", &mut expr_seen))], "when %1 > %2"))]
     }
     "event_whenstageclicked" => vec![format!("{indent}// legacy opcode: event_whenstageclicked")],
     "event_whentouchingobject" => {
@@ -678,7 +761,7 @@ fn render_statement(
       } else {
         input
       };
-      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "EVENT_BROADCAST", &[as_dropdown_token(&message)], "broadcast %1"))]
+      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "EVENT_BROADCAST", &[as_choice_token(&message)], "broadcast %1"))]
     }
     "event_broadcastandwait" => {
       let input = input_text("BROADCAST_INPUT", &mut expr_seen);
@@ -687,26 +770,13 @@ fn render_statement(
       } else {
         input
       };
-      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "EVENT_BROADCASTANDWAIT", &[as_dropdown_token(&message)], "broadcast %1 and wait"))]
+      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "EVENT_BROADCASTANDWAIT", &[as_choice_token(&message)], "broadcast %1 and wait"))]
     }
     "event_broadcast_menu" => Vec::new(),
-    "motion_movesteps" => vec![format!(
-      "{indent}move {} steps",
-      as_number_token(&input_text("STEPS", &mut expr_seen))
-    )],
-    "motion_turnright" => vec![format!(
-      "{indent}turn right {} degrees",
-      as_number_token(&input_text("DEGREES", &mut expr_seen))
-    )],
-    "motion_turnleft" => vec![format!(
-      "{indent}turn left {} degrees",
-      as_number_token(&input_text("DEGREES", &mut expr_seen))
-    )],
-    "motion_gotoxy" => vec![format!(
-      "{indent}go to x: {} y: {}",
-      as_number_token(&input_text("X", &mut expr_seen)),
-      as_number_token(&input_text("Y", &mut expr_seen))
-    )],
+    "motion_movesteps" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "MOTION_MOVESTEPS", &[as_number_token(&input_text("STEPS", &mut expr_seen))], "move %1 steps"))],
+    "motion_turnright" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "MOTION_TURNRIGHT", &[as_number_token(&input_text("DEGREES", &mut expr_seen))], "turn right %1 degrees"))],
+    "motion_turnleft" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "MOTION_TURNLEFT", &[as_number_token(&input_text("DEGREES", &mut expr_seen))], "turn left %1 degrees"))],
+    "motion_gotoxy" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "MOTION_GOTOXY", &[as_number_token(&input_text("X", &mut expr_seen)), as_number_token(&input_text("Y", &mut expr_seen))], "go to x: %1 y: %2"))],
     "motion_goto" => {
       let to_input = input_text("TO", &mut expr_seen);
       let to = if to_input.is_empty() {
@@ -714,7 +784,7 @@ fn render_statement(
       } else {
         to_input
       };
-      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "MOTION_GOTO", &[as_dropdown_token(&normalize_menu_value(&to))], "go to %1"))]
+      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "MOTION_GOTO", &[as_menu_token(&to)], "go to %1"))]
     }
     "motion_glideto" => {
       let to_input = input_text("TO", &mut expr_seen);
@@ -723,22 +793,10 @@ fn render_statement(
       } else {
         to_input
       };
-      vec![format!(
-        "{indent}glide {} secs to {}",
-        as_number_token(&input_text("SECS", &mut expr_seen)),
-        as_dropdown_token(&normalize_menu_value(&to))
-      )]
+      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "MOTION_GLIDETO", &[as_number_token(&input_text("SECS", &mut expr_seen)), as_menu_token(&to)], "glide %1 secs to %2"))]
     }
-    "motion_glidesecstoxy" => vec![format!(
-      "{indent}glide {} secs to x: {} y: {}",
-      as_number_token(&input_text("SECS", &mut expr_seen)),
-      as_number_token(&input_text("X", &mut expr_seen)),
-      as_number_token(&input_text("Y", &mut expr_seen))
-    )],
-    "motion_pointindirection" => vec![format!(
-      "{indent}point in direction {}",
-      as_number_token(&input_text("DIRECTION", &mut expr_seen))
-    )],
+    "motion_glidesecstoxy" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "MOTION_GLIDESECSTOXY", &[as_number_token(&input_text("SECS", &mut expr_seen)), as_number_token(&input_text("X", &mut expr_seen)), as_number_token(&input_text("Y", &mut expr_seen))], "glide %1 secs to x: %2 y: %3"))],
+    "motion_pointindirection" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "MOTION_POINTINDIRECTION", &[as_number_token(&input_text("DIRECTION", &mut expr_seen))], "point in direction %1"))],
     "motion_pointtowards" => {
       let towards_input = input_text("TOWARDS", &mut expr_seen);
       let towards = if towards_input.is_empty() {
@@ -746,27 +804,15 @@ fn render_statement(
       } else {
         towards_input
       };
-      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "MOTION_POINTTOWARDS", &[as_dropdown_token(&normalize_menu_value(&towards))], "point towards %1"))]
+      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "MOTION_POINTTOWARDS", &[as_menu_token(&towards)], "point towards %1"))]
     }
-    "motion_changexby" => vec![format!(
-      "{indent}change x by {}",
-      as_number_token(&input_text("DX", &mut expr_seen))
-    )],
-    "motion_setx" => vec![format!(
-      "{indent}set x to {}",
-      as_number_token(&input_text("X", &mut expr_seen))
-    )],
-    "motion_changeyby" => vec![format!(
-      "{indent}change y by {}",
-      as_number_token(&input_text("DY", &mut expr_seen))
-    )],
-    "motion_sety" => vec![format!(
-      "{indent}set y to {}",
-      as_number_token(&input_text("Y", &mut expr_seen))
-    )],
+    "motion_changexby" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "MOTION_CHANGEXBY", &[as_number_token(&input_text("DX", &mut expr_seen))], "change x by %1"))],
+    "motion_setx" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "MOTION_SETX", &[as_number_token(&input_text("X", &mut expr_seen))], "set x to %1"))],
+    "motion_changeyby" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "MOTION_CHANGEYBY", &[as_number_token(&input_text("DY", &mut expr_seen))], "change y by %1"))],
+    "motion_sety" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "MOTION_SETY", &[as_number_token(&input_text("Y", &mut expr_seen))], "set y to %1"))],
     "motion_setrotationstyle" => {
       let style = get_field_value(block, "STYLE", "all around");
-      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "MOTION_SETROTATIONSTYLE", &[as_dropdown_token(&style)], "set rotation style %1"))]
+      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "MOTION_SETROTATIONSTYLE", &[as_menu_token(&style)], "set rotation style %1"))]
     }
     "motion_align_scene" => vec![format!("{indent}// legacy opcode: motion_align_scene")],
     "motion_scroll_right" => vec![format!(
@@ -778,24 +824,10 @@ fn render_statement(
       as_number_token(&input_text("DISTANCE", &mut expr_seen))
     )],
     "motion_ifonedgebounce" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "MOTION_IFONEDGEBOUNCE", &[], "if on edge, bounce"))],
-    "looks_say" => vec![format!(
-      "{indent}say {}",
-      as_text_token(&input_text("MESSAGE", &mut expr_seen))
-    )],
-    "looks_sayforsecs" => vec![format!(
-      "{indent}say {} for {} seconds",
-      as_text_token(&input_text("MESSAGE", &mut expr_seen)),
-      as_number_token(&input_text("SECS", &mut expr_seen))
-    )],
-    "looks_think" => vec![format!(
-      "{indent}think {}",
-      as_text_token(&input_text("MESSAGE", &mut expr_seen))
-    )],
-    "looks_thinkforsecs" => vec![format!(
-      "{indent}think {} for {} seconds",
-      as_text_token(&input_text("MESSAGE", &mut expr_seen)),
-      as_number_token(&input_text("SECS", &mut expr_seen))
-    )],
+    "looks_say" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "LOOKS_SAY", &[render_text_input(blocks, block, "MESSAGE", &mut expr_seen)], "say %1"))],
+    "looks_sayforsecs" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "LOOKS_SAYFORSECS", &[render_text_input(blocks, block, "MESSAGE", &mut expr_seen), as_number_token(&input_text("SECS", &mut expr_seen))], "say %1 for %2 seconds"))],
+    "looks_think" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "LOOKS_THINK", &[render_text_input(blocks, block, "MESSAGE", &mut expr_seen)], "think %1"))],
+    "looks_thinkforsecs" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "LOOKS_THINKFORSECS", &[render_text_input(blocks, block, "MESSAGE", &mut expr_seen), as_number_token(&input_text("SECS", &mut expr_seen))], "think %1 for %2 seconds"))],
     "looks_switchcostumeto" => {
       let input = input_text("COSTUME", &mut expr_seen);
       let costume = if input.is_empty() {
@@ -803,7 +835,7 @@ fn render_statement(
       } else {
         input
       };
-      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "LOOKS_SWITCHCOSTUMETO", &[as_dropdown_token(&costume)], "switch costume to %1"))]
+      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "LOOKS_SWITCHCOSTUMETO", &[as_choice_token(&costume)], "switch costume to %1"))]
     }
     "looks_nextcostume" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "LOOKS_NEXTCOSTUME", &[], "next costume"))],
     "looks_switchbackdropto" => {
@@ -813,7 +845,7 @@ fn render_statement(
       } else {
         input
       };
-      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "LOOKS_SWITCHBACKDROPTO", &[as_dropdown_token(&backdrop)], "switch backdrop to %1"))]
+      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "LOOKS_SWITCHBACKDROPTO", &[as_menu_token(&backdrop)], "switch backdrop to %1"))]
     }
     "looks_switchbackdroptoandwait" => {
       let input = input_text("BACKDROP", &mut expr_seen);
@@ -822,47 +854,26 @@ fn render_statement(
       } else {
         input
       };
-      vec![format!(
-        "{indent}switch backdrop to {} and wait",
-        as_dropdown_token(&backdrop)
-      )]
+      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "LOOKS_SWITCHBACKDROPTOANDWAIT", &[as_menu_token(&backdrop)], "switch backdrop to %1 and wait"))]
     }
     "looks_nextbackdrop" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "LOOKS_NEXTBACKDROP_BLOCK", &[], "next backdrop"))],
-    "looks_changesizeby" => vec![format!(
-      "{indent}change size by {}",
-      as_number_token(&input_text("CHANGE", &mut expr_seen))
-    )],
-    "looks_setsizeto" => vec![format!(
-      "{indent}set size to {} %",
-      as_number_token(&input_text("SIZE", &mut expr_seen))
-    )],
+    "looks_changesizeby" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "LOOKS_CHANGESIZEBY", &[as_number_token(&input_text("CHANGE", &mut expr_seen))], "change size by %1"))],
+    "looks_setsizeto" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "LOOKS_SETSIZETO", &[as_number_token(&input_text("SIZE", &mut expr_seen))], "set size to %1 %"))],
     "looks_changeeffectby" => {
       let effect = get_field_value(block, "EFFECT", "color").to_ascii_lowercase();
-      vec![format!(
-        "{indent}change {} effect by {}",
-        as_dropdown_token(&effect),
-        as_number_token(&input_text("CHANGE", &mut expr_seen))
-      )]
+      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "LOOKS_CHANGEEFFECTBY", &[as_menu_token(&effect), as_number_token(&input_text("CHANGE", &mut expr_seen))], "change %1 effect by %2"))]
     }
     "looks_seteffectto" => {
       let effect = get_field_value(block, "EFFECT", "color").to_ascii_lowercase();
-      vec![format!(
-        "{indent}set {} effect to {}",
-        as_dropdown_token(&effect),
-        as_number_token(&input_text("VALUE", &mut expr_seen))
-      )]
+      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "LOOKS_SETEFFECTTO", &[as_menu_token(&effect), as_number_token(&input_text("VALUE", &mut expr_seen))], "set %1 effect to %2"))]
     }
     "looks_gotofrontback" => {
       let layer = get_field_value(block, "FRONT_BACK", "front").to_ascii_lowercase();
-      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "LOOKS_GOTOFRONTBACK", &[as_dropdown_token(&layer)], "go to %1 layer"))]
+      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "LOOKS_GOTOFRONTBACK", &[as_menu_token(&layer)], "go to %1 layer"))]
     }
     "looks_goforwardbackwardlayers" => {
       let direction = get_field_value(block, "FORWARD_BACKWARD", "forward").to_ascii_lowercase();
-      vec![format!(
-        "{indent}go {} {} layers",
-        as_dropdown_token(&direction),
-        as_number_token(&input_text("NUM", &mut expr_seen))
-      )]
+      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "LOOKS_GOFORWARDBACKWARDLAYERS", &[as_menu_token(&direction), as_number_token(&input_text("NUM", &mut expr_seen))], "go %1 %2 layers"))]
     }
     "looks_changestretchby" => vec![format!("{indent}// legacy opcode: looks_changestretchby")],
     "looks_setstretchto" => vec![format!("{indent}// legacy opcode: looks_setstretchto")],
@@ -877,7 +888,7 @@ fn render_statement(
       } else {
         input
       };
-      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "SOUND_PLAYUNTILDONE", &[as_dropdown_token(&sound)], "play sound %1 until done"))]
+      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "SOUND_PLAYUNTILDONE", &[as_choice_token(&sound)], "play sound %1 until done"))]
     }
     "sound_play" => {
       let input = input_text("SOUND_MENU", &mut expr_seen);
@@ -886,7 +897,7 @@ fn render_statement(
       } else {
         input
       };
-      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "SOUND_PLAY", &[as_dropdown_token(&sound)], "start sound %1"))]
+      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "SOUND_PLAY", &[as_choice_token(&sound)], "start sound %1"))]
     }
     "music_playNoteForBeats" => {
       let note = if let Some(entry) = get_input_entry(block, "NOTE") {
@@ -898,59 +909,25 @@ fn render_statement(
       } else {
         input_text("NOTE", &mut expr_seen)
       };
-      vec![format!(
-        "{indent}play note {} for {} beats",
-        as_number_token(&note),
-        as_number_token(&input_text("BEATS", &mut expr_seen))
-      )]
+      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "music.playNoteForBeats", &[as_number_token(&note), as_number_token(&input_text("BEATS", &mut expr_seen))], "play note %1 for %2 beats"))]
     }
-    "music_playDrumForBeats" => vec![format!(
-      "{indent}play drum {} for {} beats",
-      as_number_token(&input_text("DRUM", &mut expr_seen)),
-      as_number_token(&input_text("BEATS", &mut expr_seen))
-    )],
-    "music_restForBeats" => vec![format!(
-      "{indent}rest for {} beats",
-      as_number_token(&input_text("BEATS", &mut expr_seen))
-    )],
-    "music_setInstrument" => vec![format!(
-      "{indent}set instrument to {}",
-      as_number_token(&input_text("INSTRUMENT", &mut expr_seen))
-    )],
-    "music_changeTempo" => vec![format!(
-      "{indent}change tempo by {}",
-      as_number_token(&input_text("TEMPO", &mut expr_seen))
-    )],
-    "music_setTempo" => vec![format!(
-      "{indent}set tempo to {}",
-      as_number_token(&input_text("TEMPO", &mut expr_seen))
-    )],
+    "music_playDrumForBeats" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "music.playDrumForBeats", &[as_number_token(&input_text("DRUM", &mut expr_seen)), as_number_token(&input_text("BEATS", &mut expr_seen))], "play drum %1 for %2 beats"))],
+    "music_restForBeats" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "music.restForBeats", &[as_number_token(&input_text("BEATS", &mut expr_seen))], "rest for %1 beats"))],
+    "music_setInstrument" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "music.setInstrument", &[as_number_token(&input_text("INSTRUMENT", &mut expr_seen))], "set instrument to %1"))],
+    "music_changeTempo" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "music.changeTempo", &[as_number_token(&input_text("TEMPO", &mut expr_seen))], "change tempo by %1"))],
+    "music_setTempo" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "music.setTempo", &[as_number_token(&input_text("TEMPO", &mut expr_seen))], "set tempo to %1"))],
     "sound_stopallsounds" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "SOUND_STOPALLSOUNDS", &[], "stop all sounds"))],
     "sound_changeeffectby" => {
       let effect = get_field_value(block, "EFFECT", "pitch").to_ascii_lowercase();
-      vec![format!(
-        "{indent}change {} effect by {}",
-        as_dropdown_token(&effect),
-        as_number_token(&input_text("VALUE", &mut expr_seen))
-      )]
+      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "SOUND_CHANGEEFFECTBY", &[as_menu_token(&effect), as_number_token(&input_text("VALUE", &mut expr_seen))], "change %1 effect by %2"))]
     }
     "sound_seteffectto" => {
       let effect = get_field_value(block, "EFFECT", "pitch").to_ascii_lowercase();
-      vec![format!(
-        "{indent}set {} effect to {}",
-        as_dropdown_token(&effect),
-        as_number_token(&input_text("VALUE", &mut expr_seen))
-      )]
+      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "SOUND_SETEFFECTO", &[as_menu_token(&effect), as_number_token(&input_text("VALUE", &mut expr_seen))], "set %1 effect to %2"))]
     }
     "sound_cleareffects" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "SOUND_CLEAREFFECTS", &[], "clear sound effects"))],
-    "sound_changevolumeby" => vec![format!(
-      "{indent}change volume by {}",
-      as_number_token(&input_text("VOLUME", &mut expr_seen))
-    )],
-    "sound_setvolumeto" => vec![format!(
-      "{indent}set volume to {} %",
-      as_number_token(&input_text("VOLUME", &mut expr_seen))
-    )],
+    "sound_changevolumeby" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "SOUND_CHANGEVOLUMEBY", &[as_number_token(&input_text("VOLUME", &mut expr_seen))], "change volume by %1"))],
+    "sound_setvolumeto" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "SOUND_SETVOLUMETO", &[as_number_token(&input_text("VOLUME", &mut expr_seen))], "set volume to %1 %"))],
     "sensing_askandwait" => {
       let question = input_text("QUESTION", &mut expr_seen);
       let final_question = if question.is_empty() {
@@ -962,21 +939,15 @@ fn render_statement(
     }
     "sensing_setdragmode" => {
       let mode = get_field_value(block, "DRAG_MODE", "draggable").to_ascii_lowercase();
-      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "SENSING_SETDRAGMODE", &[as_dropdown_token(&mode)], "set drag mode %1"))]
+      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "SENSING_SETDRAGMODE", &[as_menu_token(&mode)], "set drag mode %1"))]
     }
     "sensing_resettimer" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "SENSING_RESETTIMER", &[], "reset timer"))],
-    "videoSensing_whenMotionGreaterThan" => vec![format!(
-      "{indent}when video motion > {}",
-      as_number_token(&input_text("REFERENCE", &mut expr_seen))
-    )],
+    "videoSensing_whenMotionGreaterThan" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "videoSensing.whenMotionGreaterThan", &[as_number_token(&input_text("REFERENCE", &mut expr_seen))], "when video motion > %1"))],
     "videoSensing_videoToggle" => {
       let state = get_field_value(block, "VIDEO_STATE", "on").to_ascii_lowercase();
-      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "VIDEOSENSING_VIDEOTOGGLE", &[as_dropdown_token(&state)], "turn video %1"))]
+      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "VIDEOSENSING_VIDEOTOGGLE", &[as_menu_token(&state)], "turn video %1"))]
     }
-    "videoSensing_setVideoTransparency" => vec![format!(
-      "{indent}set video transparency to {} %",
-      as_number_token(&input_text("TRANSPARENCY", &mut expr_seen))
-    )],
+    "videoSensing_setVideoTransparency" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "videoSensing.setVideoTransparency", &[as_number_token(&input_text("TRANSPARENCY", &mut expr_seen))], "set video transparency to %1 %"))],
     "data_setvariableto" => {
       let variable = get_field_value(block, "VARIABLE", "variable");
       let value = input_text("VALUE", &mut expr_seen);
@@ -985,20 +956,12 @@ fn render_statement(
       } else {
         as_text_token(&value)
       };
-      vec![format!(
-        "{indent}set {} to {}",
-        as_variable_token(&variable),
-        rendered_value
-      )]
+      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "DATA_SETVARIABLETO", &[as_variable_token(&variable), rendered_value], "set %1 to %2"))]
     }
     "data_changevariableby" => {
       let variable = get_field_value(block, "VARIABLE", "variable");
       let value = input_text("VALUE", &mut expr_seen);
-      vec![format!(
-        "{indent}change {} by {}",
-        as_variable_token(&variable),
-        as_number_token(&value)
-      )]
+      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "DATA_CHANGEVARIABLEBY", &[as_variable_token(&variable), as_number_token(&value)], "change %1 by %2"))]
     }
     "data_showvariable" => {
       let variable = get_field_value(block, "VARIABLE", "variable");
@@ -1021,11 +984,7 @@ fn render_statement(
     "data_deleteoflist" => {
       let list = get_field_value(block, "LIST", "list");
       let index = input_text("INDEX", &mut expr_seen);
-      vec![format!(
-        "{indent}delete {} of {}",
-        as_number_token(&index),
-        as_list_token(&list)
-      )]
+      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "DATA_DELETEOFLIST", &[as_number_token(&index), as_list_token(&list)], "delete %1 of %2"))]
     }
     "data_deletealloflist" => {
       let list = get_field_value(block, "LIST", "list");
@@ -1040,12 +999,7 @@ fn render_statement(
       } else {
         as_text_token(&item)
       };
-      vec![format!(
-        "{indent}insert {} at {} of {}",
-        rendered_item,
-        as_number_token(&index),
-        as_list_token(&list)
-      )]
+      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "DATA_INSERTATLIST", &[rendered_item, as_number_token(&index), as_list_token(&list)], "insert %1 at %2 of %3"))]
     }
     "data_replaceitemoflist" => {
       let list = get_field_value(block, "LIST", "list");
@@ -1056,12 +1010,7 @@ fn render_statement(
       } else {
         as_text_token(&item)
       };
-      vec![format!(
-        "{indent}replace item {} of {} with {}",
-        as_number_token(&index),
-        as_list_token(&list),
-        rendered_item
-      )]
+      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "DATA_REPLACEITEMOFLIST", &[as_number_token(&index), as_list_token(&list), rendered_item], "replace item %1 of %2 with %3"))]
     }
     "data_showlist" => {
       let list = get_field_value(block, "LIST", "list");
@@ -1071,10 +1020,7 @@ fn render_statement(
       let list = get_field_value(block, "LIST", "list");
       vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "DATA_HIDELIST", &[as_list_token(&list)], "hide list %1"))]
     }
-    "control_wait" => vec![format!(
-      "{indent}wait {} seconds",
-      as_number_token(&input_text("DURATION", &mut expr_seen))
-    )],
+    "control_wait" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "CONTROL_WAIT", &[as_number_token(&input_text("DURATION", &mut expr_seen))], "wait %1 seconds"))],
     "control_wait_until" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "CONTROL_WAITUNTIL", &[as_condition_token(&input_text("CONDITION", &mut expr_seen))], "wait until %1"))],
     "control_repeat" => {
       let mut lines = vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "CONTROL_REPEAT", &[as_number_token(&input_text("TIMES", &mut expr_seen))], "repeat %1"))];
@@ -1148,7 +1094,7 @@ fn render_statement(
     "control_clear_counter" => vec![format!("{indent}// legacy opcode: control_clear_counter")],
     "control_stop" => {
       let option = get_field_value(block, "STOP_OPTION", "all");
-      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "CONTROL_STOP", &[as_dropdown_token(&option)], "stop %1"))]
+      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "CONTROL_STOP", &[as_menu_token(&option)], "stop %1"))]
     }
     "control_start_as_clone" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "CONTROL_STARTASCLONE", &[], "when I start as a clone"))],
     "control_create_clone_of" => {
@@ -1158,7 +1104,7 @@ fn render_statement(
       } else {
         normalize_clone_target(&clone_input)
       };
-      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "CONTROL_CREATECLONEOF", &[as_dropdown_token(&clone)], "create clone of %1"))]
+      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "CONTROL_CREATECLONEOF", &[as_menu_token(&clone)], "create clone of %1"))]
     }
     "control_delete_this_clone" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "CONTROL_DELETETHISCLONE", &[], "delete this clone"))],
     "procedures_definition" => {
@@ -1195,52 +1141,23 @@ fn render_statement(
     "pen_stamp" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "PEN_STAMP", &[], "stamp"))],
     "pen_penDown" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "PEN_PENDOWN", &[], "pen down"))],
     "pen_penUp" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "PEN_PENUP", &[], "pen up"))],
-    "pen_setPenSizeTo" => vec![format!(
-      "{indent}set pen size to {}",
-      as_number_token(&input_text("SIZE", &mut expr_seen))
-    )],
-    "pen_changePenSizeBy" => vec![format!(
-      "{indent}change pen size by {}",
-      as_number_token(&input_text("SIZE", &mut expr_seen))
-    )],
-    "pen_setPenColorToColor" => vec![format!(
-      "{indent}set pen color to {}",
-      as_color_arg(&input_text("COLOR", &mut expr_seen))
-    )],
+    "pen_setPenSizeTo" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "pen.setSize", &[as_number_token(&input_text("SIZE", &mut expr_seen))], "set pen size to %1"))],
+    "pen_changePenSizeBy" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "pen.changeSize", &[as_number_token(&input_text("SIZE", &mut expr_seen))], "change pen size by %1"))],
+    "pen_setPenColorToColor" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "pen.setColor", &[as_color_arg(&input_text("COLOR", &mut expr_seen))], "set pen color to %1"))],
     "pen_changePenColorParamBy" => {
       let param = input_text("COLOR_PARAM", &mut expr_seen);
       let value = input_text("VALUE", &mut expr_seen);
-      vec![format!(
-        "{indent}change pen {} by {}",
-        as_text_token(&param),
-        as_number_token(&value)
-      )]
+      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "pen.changeColorParam", &[as_menu_token(&param), as_number_token(&value)], "change pen %1 by %2"))]
     }
     "pen_setPenColorParamTo" => {
       let param = input_text("COLOR_PARAM", &mut expr_seen);
       let value = input_text("VALUE", &mut expr_seen);
-      vec![format!(
-        "{indent}set pen {} to {}",
-        as_text_token(&param),
-        as_number_token(&value)
-      )]
+      vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "pen.setColorParam", &[as_menu_token(&param), as_number_token(&value)], "set pen %1 to %2"))]
     }
-    "pen_setPenHueToNumber" => vec![format!(
-      "{indent}set pen color to {}",
-      as_number_token(&input_text("HUE", &mut expr_seen))
-    )],
-    "pen_changePenHueBy" => vec![format!(
-      "{indent}change pen color by {}",
-      as_number_token(&input_text("HUE", &mut expr_seen))
-    )],
-    "pen_setPenShadeToNumber" => vec![format!(
-      "{indent}set pen shade to {}",
-      as_number_token(&input_text("SHADE", &mut expr_seen))
-    )],
-    "pen_changePenShadeBy" => vec![format!(
-      "{indent}change pen shade by {}",
-      as_number_token(&input_text("SHADE", &mut expr_seen))
-    )],
+    "pen_setPenHueToNumber" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "pen.setHue", &[as_number_token(&input_text("HUE", &mut expr_seen))], "set pen color to %1"))],
+    "pen_changePenHueBy" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "pen.changeHue", &[as_number_token(&input_text("HUE", &mut expr_seen))], "change pen color by %1"))],
+    "pen_setPenShadeToNumber" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "pen.setShade", &[as_number_token(&input_text("SHADE", &mut expr_seen))], "set pen shade to %1"))],
+    "pen_changePenShadeBy" => vec![format!("{indent}{}", crate::locales::fmt_locale(&lang, "pen.changeShade", &[as_number_token(&input_text("SHADE", &mut expr_seen))], "change pen shade by %1"))],
     _ => vec![format!("{indent}// unsupported opcode: {opcode}")],
   }
 }
@@ -1306,12 +1223,9 @@ fn render_top_level_script(blocks: &Map<String, Value>, block_id: &str) -> Vec<S
   let trimmed = expression.trim();
   if trimmed.is_empty() || trimmed.starts_with("unsupported:") {
     statement_lines
-  } else if trimmed.starts_with('<') && trimmed.ends_with('>') {
-    vec![trimmed.to_string()]
-  } else if trimmed.starts_with('(') && trimmed.ends_with(')') {
-    vec![trimmed.to_string()]
   } else {
-    vec![format!("({trimmed})")]
+    let opcode = blocks.get(block_id).and_then(|b| b.get("opcode")).and_then(Value::as_str).unwrap_or("");
+    vec![as_expression_token(trimmed, is_boolean_opcode(opcode))]
   }
 }
 
@@ -1867,7 +1781,7 @@ pub fn extract_scripts_json(project_json_bytes: &[u8]) -> Vec<u8> {
 pub fn sb3_to_scratch_text(sb3_bytes: &[u8], lang_bytes: &[u8]) -> Vec<u8> {
   locales::init();
   let lang = std::str::from_utf8(lang_bytes).unwrap_or("en");
-  *CURRENT_LANG.lock().unwrap() = lang.to_string();
+  CURRENT_LANG.with(|current| *current.borrow_mut() = lang.to_string());
   match sb3_to_scratch_text_raw(sb3_bytes) {
     Ok(text) => text.into_bytes(),
     Err(err) => err_bytes(err),
@@ -1878,7 +1792,7 @@ pub fn sb3_to_scratch_text(sb3_bytes: &[u8], lang_bytes: &[u8]) -> Vec<u8> {
 pub fn sb3_to_scratch_text_by_number(sb3_bytes: &[u8], script_number_bytes: &[u8], lang_bytes: &[u8]) -> Vec<u8> {
   locales::init();
   let lang = std::str::from_utf8(lang_bytes).unwrap_or("en");
-  *CURRENT_LANG.lock().unwrap() = lang.to_string();
+  CURRENT_LANG.with(|current| *current.borrow_mut() = lang.to_string());
   let script_number = match parse_script_number(script_number_bytes) {
     Ok(value) => value,
     Err(err) => return err_bytes(err),
@@ -1894,7 +1808,7 @@ pub fn sb3_to_scratch_text_by_number(sb3_bytes: &[u8], script_number_bytes: &[u8
 pub fn sb3_scripts_catalog_json(sb3_bytes: &[u8], lang_bytes: &[u8]) -> Vec<u8> {
   locales::init();
   let lang = std::str::from_utf8(lang_bytes).unwrap_or("en");
-  *CURRENT_LANG.lock().unwrap() = lang.to_string();
+  CURRENT_LANG.with(|current| *current.borrow_mut() = lang.to_string());
   match sb3_scripts_catalog_json_raw(sb3_bytes) {
     Ok(text) => text.into_bytes(),
     Err(err) => err_bytes(err),
@@ -2041,8 +1955,8 @@ mod tests {
 
   #[test]
   fn bundled_example_project_does_not_emit_unsupported_expressions() {
-    let virtual_ukulele = include_bytes!("../../../examples/Virtual Ukulele.sb3");
-    let rendered = sb3_to_scratch_text_raw(virtual_ukulele).expect("virtual ukulele sb3 parses");
+    let project = include_bytes!("../../../examples/Mampf-Matze Lösung.sb3");
+    let rendered = sb3_to_scratch_text_raw(project).expect("example sb3 parses");
     assert!(
       !rendered.contains("unsupported:"),
       "unexpected unsupported expression in generated scratchblocks text:\n{rendered}"
@@ -2075,5 +1989,56 @@ mod tests {
       scripts_len >= 110,
       "expected all-blocks catalog to include top-level reporter/boolean blocks, got {scripts_len}"
     );
+  }
+
+  #[test]
+  fn touching_object_reads_the_menu_block_in_its_input() {
+    let project = include_bytes!("../../../examples/Mampf-Matze Lösung.sb3");
+    let rendered = sb3_to_scratch_text_raw(project).expect("example sb3 parses");
+    assert!(rendered.contains("<touching [Gobo v]?>"), "{rendered}");
+    assert!(rendered.contains("<touching [Pacman v]?>"), "{rendered}");
+  }
+
+  #[test]
+  fn an_import_speaks_one_language() {
+    let all_blocks = include_bytes!("../tests/fixtures/all-blocks.sb3");
+    let lines = |lang: &[u8]| -> HashSet<String> {
+      String::from_utf8(sb3_to_scratch_text(all_blocks, lang)).expect("text").lines()
+        .map(|line| line.trim().to_string())
+        .filter(|line| line.chars().filter(|c| c.is_alphabetic()).count() > 3 && !line.starts_with("//"))
+        // The author named this one, and Scratch has no word for "call".
+        .filter(|line| !line.contains("custom block 1"))
+        .collect()
+    };
+    let (english, german) = (lines(b"en"), lines(b"de"));
+    let same: Vec<_> = german.intersection(&english).collect();
+    assert!(same.is_empty(), "still English: {same:#?}");
+    assert!(german.contains("gehe zu [Zufallsposition v]"), "{german:#?}");
+  }
+
+  #[test]
+  fn an_input_may_contain_a_placeholder() {
+    let filled = crate::locales::fill_template("say %1 for %2 seconds", &["[50%2]".into(), "(3)".into()]);
+    assert_eq!(filled, "say [50%2] for (3) seconds");
+  }
+
+  #[test]
+  fn blocks_in_slots_stay_blocks() {
+    let blocks = object(json!({
+      "say": { "opcode": "looks_say", "fields": {}, "inputs": { "MESSAGE": [3, "join", [10, "Hello!"]] } },
+      "join": { "opcode": "operator_join", "fields": {}, "inputs": { "STRING1": [3, [12, "score", "id"], [10, "a"]], "STRING2": [1, [10, "(b)"]] } },
+      "wait": { "opcode": "control_wait", "fields": {}, "inputs": { "DURATION": [3, "sum", [5, "1"]] } },
+      "sum": { "opcode": "operator_add", "fields": {}, "inputs": { "NUM1": [1, [4, "1"]], "NUM2": [1, [4, "2"]] } },
+      "until": { "opcode": "control_wait_until", "fields": {}, "inputs": { "CONDITION": [2, "and"] } },
+      "and": { "opcode": "operator_and", "fields": {}, "inputs": { "OPERAND1": [2, "lt"], "OPERAND2": [2, "down"] } },
+      "lt": { "opcode": "operator_lt", "fields": {}, "inputs": { "OPERAND1": [3, "sum", [10, ""]], "OPERAND2": [1, [10, "50"]] } },
+      "down": { "opcode": "sensing_mousedown", "fields": {}, "inputs": {} },
+      "costume": { "opcode": "looks_switchcostumeto", "fields": {}, "inputs": { "COSTUME": [3, [12, "score", "id"], "menu"] } },
+    }));
+    let line = |id: &str| render_statement(&blocks, id, "", &mut HashSet::new()).join("\n");
+    assert_eq!(line("say"), "say (join (score) [(b)])");
+    assert_eq!(line("wait"), "wait ((1) + (2)) seconds");
+    assert_eq!(line("until"), "wait until <<((1) + (2)) < (50)> and <mouse down?>>");
+    assert_eq!(line("costume"), "switch costume to (score)");
   }
 }
