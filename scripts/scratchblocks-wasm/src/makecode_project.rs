@@ -163,12 +163,14 @@ fn from_hex(hex: &str) -> Result<Source, String> {
         return Err("the project source in this .hex file is cut off".into());
     }
     let meta: serde_json::Value = serde_json::from_slice(&data[..meta_len]).map_err(|_| missing())?;
-    let calliope = meta.get("target").and_then(|t| t.as_str()).unwrap_or("").contains("calliope");
+    let calliope = ["target", "pxtTarget"].iter().any(|k| meta.get(*k).and_then(|t| t.as_str()).unwrap_or("").contains("calliope"));
     let packed = &data[meta_len..];
     match meta.get("compression").and_then(|c| c.as_str()).unwrap_or("") {
         "LZMA" => {
             let plain = unlzma(packed)?;
             let head = ["headerSize", "metaSize"].iter().find_map(|k| meta.get(*k).and_then(|n| n.as_u64())).unwrap_or(0) as usize;
+            // The editor counts characters as JavaScript does, not bytes.
+            let head = bytes_of(&plain, head);
             let inner: serde_json::Value = plain.get(..head).and_then(|h| serde_json::from_slice(h).ok()).unwrap_or_default();
             let calliope = calliope || inner.pointer("/targetVersions/targetId").and_then(|t| t.as_str()).unwrap_or("").contains("calliope");
             from_json(plain.get(head..).unwrap_or(&[]), calliope)
@@ -176,6 +178,22 @@ fn from_hex(hex: &str) -> Result<Source, String> {
         "" => from_json(packed, calliope),
         other => Err(format!("the project source is packed with '{other}', which cannot be read")),
     }
+}
+
+/// How many bytes the first `units` UTF-16 units of a text take.
+fn bytes_of(text: &[u8], units: usize) -> usize {
+    let mut left = units;
+    let text = String::from_utf8_lossy(text);
+    text.chars().take_while(|c| { let fits = left > 0; left = left.saturating_sub(c.len_utf16()); fits }).map(char::len_utf8).sum()
+}
+
+/// Pictures saved before 2018 hold one field per LED, "LED<column><row>".
+fn old_leds(block: Node) -> Option<String> {
+    field(block, "LED00")?;
+    let row = |y: usize| -> String {
+        (0..).map_while(|x| field(block, &format!("LED{x}{y}"))).map(|on| if on == "TRUE" { '#' } else { '.' }).collect()
+    };
+    Some(format!("[{}]", (0..5).map(row).collect::<Vec<_>>().join("|")))
 }
 
 // ── The blocks ──────────────────────────────────────────────────────────────
@@ -273,6 +291,11 @@ impl Writer {
             .or_else(|| value.contains('.').then(|| menus.values().find_map(|menu| menu.get(value))).flatten());
         match label {
             Some([de, en]) => self.say(de, en),
+            // Arcade pictures: the name, or nothing of the pixels.
+            None if value.contains(['`', '\n']) => match value.split('`').nth(1) {
+                Some(name) if !name.contains(['\n', '\\']) => name.to_string(),
+                _ => "…".to_string(),
+            },
             // An entry without a label shows the last part of its name.
             None => value.rsplit('.').next().unwrap_or(value).to_string(),
         }
@@ -339,9 +362,9 @@ impl Writer {
                 }
                 lines.push(format!("{pad}{end}"));
             }
-            "function_definition" => {
+            "function_definition" | "procedures_defnoreturn" => {
                 let word = self.say("Funktion", "function");
-                let mut line = format!("{word} {}", literal(field(block, "function_name").unwrap_or("")));
+                let mut line = format!("{word} {}", literal(field(block, "function_name").or_else(|| field(block, "NAME")).unwrap_or("")));
                 for argument in arguments(block) {
                     line.push_str(&format!(" ({})", literal(argument.attribute("name").unwrap_or(""))));
                 }
@@ -384,7 +407,7 @@ impl Writer {
         let id = kind(block);
         let count = mutation(block, "items");
         match id {
-            "function_call" | "function_call_output" => {
+            "function_call" | "function_call_output" | "procedures_callnoreturn" => {
                 let mutated = block.children().find(|n| n.has_tag_name_local("mutation"));
                 let name = mutated.and_then(|m| m.attribute("name")).or_else(|| field(block, "function_name")).unwrap_or("");
                 let mut line = format!("{} {}", self.say("Aufruf", "call"), literal(name));
@@ -461,7 +484,7 @@ impl Writer {
             "i:" => self.slot(block, name, false),
             "v:" => format!("[{} v]", literal(field(block, name).unwrap_or(""))),
             "d:" => format!("[{} v]", literal(&self.menu(block, name))),
-            _ => self.plain(field(block, name).unwrap_or("")),
+            _ => old_leds(block).unwrap_or_else(|| self.plain(field(block, name).unwrap_or(""))),
         }
     }
 
@@ -629,6 +652,16 @@ mod tests {
         assert_eq!(ids("setze [Liste v] auf (Array von (1) (2) (3))")[1], "lists_create_with");
         // One script with a mouth, not three loose lines.
         assert_eq!(crate::parser::parse_internal("wenn Alarm (1) ::extension hat\n  zeige Zahl (1)\nende", "makecode-de", false).unwrap()[0].len(), 1);
+    }
+
+    #[test]
+    fn projects_of_the_first_editors() {
+        let leds: String = (0..5).flat_map(|y| (0..5).map(move |x| format!("<field name=\"LED{x}{y}\">{}</field>", if x == y { "TRUE" } else { "FALSE" }))).collect();
+        let xml = format!("<xml><block type=\"procedures_defnoreturn\"><field name=\"NAME\">bild</field><statement name=\"STACK\"><block type=\"device_show_leds\">{leds}</block></statement></block><block type=\"pxt-on-start\"><statement name=\"HANDLER\"><block type=\"procedures_callnoreturn\"><mutation name=\"bild\"/><field name=\"NAME\">bild</field></block></statement></block></xml>");
+        let project = project(xml.as_bytes(), "de");
+        assert_eq!(project["scripts"][0], "Funktion bild\n  zeige LEDs [#....|.#...|..#..|...#.|....#]\nende");
+        assert_eq!(project["scripts"][1], "beim Start\n  Aufruf bild\nende");
+        assert_eq!(bytes_of("Höhle{".as_bytes(), 5), 6);
     }
 
     /// Every file of a folder of projects has to come back block for block:
